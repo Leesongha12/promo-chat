@@ -82,3 +82,29 @@ python -m uvicorn app:app --host 0.0.0.0 --port "${PORT:-8000}"
 로그인된 브라우저에서 `GET /api/me/chats`를 열면 최근 기록의 생성 시각, 질문, 응답을 확인할 수 있습니다. SQLite CLI가 설치된 환경에서는 `sqlite3 data/promo.sqlite3 ".read scripts/check_logs.sql"`로 사용자별 기록을 확인할 수 있습니다.
 
 Docker 환경에서는 `docker build -t promo-chat .`으로 이미지를 빌드합니다. 외부 배포는 HTTPS를 제공하는 환경에서 `COOKIE_SECURE=true`를 설정하고, `DB_PATH`를 영구 볼륨의 파일 경로로 지정합니다. API 키는 호스팅 비밀 변수로 설정합니다.
+
+## 로컬 실행 증빙
+
+### 실제 쇼츠 생성과 후속 요청
+
+최초 작품 소개를 바탕으로 생성한 대본과, 첫 3초만 질문형으로 바꿔 달라는 후속 요청 및 수정 결과입니다.
+
+![최초 생성 및 후속 요청 결과](docs/evidence/context.png)
+
+### 사용자별 대화 기록
+
+로그인 상태에서 `/api/me/chats`를 열어 생성 시각, 원래 요청과 후속 요청, 응답이 저장된 것을 확인했습니다.
+
+![사용자별 대화 기록 API 응답](docs/evidence/history.png)
+
+### AI 호출과 DB 저장
+
+요청별로 같은 `request_id`에 요청 수신, AI 호출과 응답, DB 저장 성공이 기록됐습니다.
+
+![AI 호출과 DB 저장 로그](docs/evidence/server-log.png)
+
+### 비로그인 화면
+
+로그아웃 후에는 가입·로그인 화면이 표시됩니다. 비로그인 API 요청의 401 응답은 자동 검증에서도 확인합니다.
+
+![로그아웃 후 인증 화면](docs/evidence/access.png)

@@ -2,8 +2,9 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 import app
@@ -43,3 +44,21 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/me/chats").json(), [first.json(), second.json()])
         self.login("writer2")
         self.assertEqual(self.client.get("/api/me/chats").json(), [])
+
+    def test_upstream_failures_do_not_save_or_stop_service(self):
+        self.login("writer1")
+        request = httpx.Request("POST", "https://example.test/v1/chat/completions")
+        unauthorized = httpx.Response(401, request=request)
+        failures = [
+            (httpx.ReadTimeout("timeout", request=request), 504, "AI_TIMEOUT"),
+            (httpx.HTTPStatusError("rejected", request=request, response=unauthorized), 502, "AI_ERROR"),
+        ]
+        for error, status, code in failures:
+            with self.subTest(code=code), patch.object(app, "generate", AsyncMock(side_effect=error)):
+                with self.assertLogs(app.LOG, level="WARNING") as captured:
+                    result = self.client.post("/api/chat", json=self.question)
+                self.assertEqual(result.status_code, status)
+                self.assertIn(code, result.json()["detail"])
+                self.assertIn("ai_call_failure", captured.output[0])
+                self.assertEqual(self.client.get("/api/me/chats").json(), [])
+        self.assertEqual(self.client.post("/api/chat", json=self.question).status_code, 200)

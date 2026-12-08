@@ -1,16 +1,94 @@
-# 작품 홍보 챗봇
+# 작품 홍보 챗봇 개발 보고서
 
-웹소설·웹툰 작가가 같은 작품의 홍보 문안을 채널마다 새로 쓰는 시간을 줄입니다. 작품 설정과 공개 가능한 장면을 넣고 쇼츠 대본, 인스타그램 캡션, X 게시물 초안을 생성하거나 후속 요청으로 수정합니다.
+**[평가용 챗봇 열기](https://promo-chat-production.up.railway.app/)** · [GitHub 저장소](https://github.com/Leesongha12/promo-chat)
 
-## 평가용 서비스
+웹소설·웹툰 작가가 같은 작품의 홍보 문안을 채널마다 새로 작성하는 부담을 줄이기 위해 개발했다. 사용자는 회원가입과 로그인 후 작품 소개를 입력하여 쇼츠 대본, 인스타그램 캡션, X 게시물 초안을 생성한다. 작품 설명을 반복 입력하지 않고도 이전 초안을 수정할 수 있으며, 같은 계정으로 접속해 저장된 결과를 다시 확인할 수 있다.
 
-**[작품 홍보 챗봇 열기](https://promo-chat-production.up.railway.app/)**
+## 1. 서비스 구현과 동작 검증
 
-평가용 사이트에서 테스트 계정으로 가입하고 로그인한 뒤, 채널을 골라 작품 소개를 입력합니다. 같은 화면에서 후속 수정을 요청하고 대화 기록을 확인할 수 있습니다.
+### 시스템 구조
 
-## 1단계 · 로컬 실행과 AI 응답
+```mermaid
+flowchart LR
+    U[평가자 브라우저<br/>HTML · CSS · JS]
+    H[Railway 공개 HTTPS 주소]
+    A[Linux 컨테이너<br/>Uvicorn · FastAPI]
+    O[OpenAI API<br/>Chat Completions]
+    D[(SQLite<br/>Railway 영구 볼륨)]
+    U -->|로그인 · 초안 요청| H --> A
+    A -->|JSON 응답| H --> U
+    A <-->|서버에서만 AI 호출| O
+    A <-->|세션 · 대화 읽기와 쓰기| D
+```
 
-Python 3.11 이상을 설치한 뒤 이 저장소를 복제한 폴더에서 PowerShell을 엽니다.
+브라우저는 같은 출처의 FastAPI에 요청한다. FastAPI는 세션을 확인하고 최근 대화를 조회한 뒤 OpenAI를 호출한다. 생성한 답변은 SQLite에 저장한 다음 JSON으로 브라우저에 반환한다. Railway가 공개 HTTPS 접속을 제공하며, SQLite 파일은 컨테이너의 영구 볼륨에 둔다. [서버 진입점](app.py#L66) · [컨테이너 구성](Dockerfile)
+
+### 기능별 구현 과정과 설계 이유
+
+| 평가 항목 | 구현 과정과 주요 코드 | 이유 및 확인 방법 |
+|---|---|---|
+| 회원가입 | 입력을 검사하고 비밀번호를 계정별 salt와 scrypt로 해시한다. 중복 아이디는 409를 반환한다. [`Credentials`](app.py#L71) · [`register()`](app.py#L116) | 비밀번호 원문을 DB에 남기지 않는다. 평가 화면에서 새 테스트 계정을 가입하면 확인할 수 있다. |
+| 로그인과 접근 제어 | 로그인 성공 시 세션 쿠키를 발급하고 DB에는 토큰의 해시를 저장한다. `user_for()`가 유효 기간을 검사한다. [`login()`](app.py#L128) · [`user_for()`](app.py#L94) | 계정별 초안과 기록을 보호한다. 비로그인 상태의 채팅·기록 조회는 401을 반환하고, 로그아웃 시 세션을 삭제한다. |
+| 웹 UI와 응답 출력 | 채널과 질문을 입력받아 `POST /api/chat`을 호출하고 같은 화면의 대화 기록에 결과를 표시한다. [입력 화면](static/index.html) · [`showTurn()`](static/app.js#L22) · [제출 처리](static/app.js#L76) | 생성과 후속 수정을 한 화면에서 이어갈 수 있다. 평가 화면에서 쇼츠를 선택하고 질문을 보내 확인한다. |
+| 서버 AI 호출과 문맥 유지 | 최근 질문·답변 최대 3쌍과 이번 요청을 묶어 서버에서 OpenAI Chat Completions를 호출한다. [`generate()`](app.py#L167) | 작품 설명을 다시 쓰지 않고 수정할 수 있다. 첫 답변 후 “방금 대본의 첫 3초만 질문형으로 바꿔줘”를 요청한다. |
+| 대화 저장 및 사용자별 조회 | 성공한 질문과 응답을 사용자 ID, UTC 생성 시각, 채널과 함께 저장한다. `history()`는 인증된 사용자의 행만 조회한다. [저장 처리](app.py#L219) · [`history()`](app.py#L153) | 초안을 다시 열어 수정하고, 요청별 결과를 추적할 수 있다. 새로고침한 뒤 기록을 확인하고 다른 계정에서 원래 기록이 보이지 않는지 비교한다. |
+| 실패·지연 처리 | HTTP 타임아웃을 설정한다. 시간 초과는 504 `AI_TIMEOUT`, 기타 AI 호출 실패는 502 `AI_ERROR`, DB 저장 실패는 503 `DB_ERROR`로 안내한다. [HTTP 클라이언트](app.py#L61) · [오류 처리](app.py#L205) | 개별 요청의 실패가 서버 전체 종료로 이어지지 않게 한다. 모의 테스트에서 실패 뒤 다음 요청의 성공을 검사한다. |
+| 입력 검증 | `ChatInput`이 채널을 제한하고, 질문의 앞뒤 공백을 제거한 뒤 1~3,000자 범위인지 검사한다. [`ChatInput`](app.py#L76) | 빈 입력과 과도한 입력이 AI 호출로 이어지지 않는다. 공백만 보내면 422를 반환한다. |
+
+### API 명세
+
+요청 본문과 응답은 JSON을 사용한다. 인증이 필요한 경로는 로그인 과정에서 발급된 `session` 쿠키를 사용한다.
+
+| 메서드와 경로 | 요청 예시 | 성공 응답 예시 |
+|---|---|---|
+| `POST /api/register` | `{"username":"writer01","password":"local-example"}` | 201 `{"ok":true}` |
+| `POST /api/login` | `{"username":"writer01","password":"local-example"}` | 200 `{"ok":true}` 및 세션 쿠키 |
+| `POST /api/logout` | 세션 쿠키 | 200 `{"ok":true}` 및 세션 쿠키 만료 |
+| `GET /api/me` | 세션 쿠키 | 200 `{"username":"writer01","mode":"openai"}` |
+| `POST /api/chat` | 세션 쿠키, `{"channel":"shorts","question":"결말 없이 소개해 주세요."}` | 200 `{"id":1,"created_at":"2026-12-08T00:00:00Z","channel":"shorts","question":"결말 없이 소개해 주세요.","answer":"홍보 초안"}` |
+| `GET /api/me/chats` | 세션 쿠키 | 200 대화 객체 배열. 기록이 없으면 `[]` |
+
+### DB 구조와 확인 방법
+
+| 테이블 | 주요 필드 | 역할 |
+|---|---|---|
+| `users` | `id`, `username`, `salt`, `password_hash` | 계정 식별과 비밀번호 검증 |
+| `sessions` | `token_hash`, `user_id`, `expires_at` | 세션 소유자와 만료 시각 관리 |
+| `chats` | `id`, `user_id`, `created_at`, `channel`, `question`, `answer` | 사용자별 생성 시각, 요청과 답변 추적 |
+
+`sessions.user_id`와 `chats.user_id`는 `users.id`를 참조한다. 대화 조회는 `chats(user_id, id)` 인덱스를 사용한다. [SQLite 초기화](app.py#L35)
+
+1. **공개 서비스 확인** — 로그인한 브라우저에서 [내 대화 기록 API](https://promo-chat-production.up.railway.app/api/me/chats)를 열고 `created_at`, `question`, `answer`를 확인한다. 현재 계정의 최근 50건만 반환한다.
+2. **로컬 DB 확인** — 기본 경로는 `data/promo.sqlite3`이다. [조회 SQL](scripts/check_logs.sql)의 `writer01`을 테스트 계정으로 바꾸고, SQLite CLI에서 `sqlite3 data/promo.sqlite3 ".read scripts/check_logs.sql"`을 실행한다.
+3. **배포 DB 위치** — Railway의 `/app/data` 영구 볼륨에 `promo.sqlite3`를 저장한다.
+
+## 2. 코드 구조와 형상관리
+
+| 평가 항목 | 구현 구조와 코드 | 설계 이유 |
+|---|---|---|
+| 프로젝트 역할 구분 | [`app.py`](app.py)는 FastAPI 진입점·스키마·인증·DB·AI 함수를 포함한다. [`static/`](static/)은 UI, [`tests/`](tests/)는 자동 검증, [`scripts/`](scripts/)는 조회 SQL을 담는다. | 현재 백엔드는 단일 모듈이며 내부 함수의 책임을 구분했다. 백엔드를 디렉터리 단위의 router/service/repository로 나누는 작업은 남아 있다. |
+| 라우트 구분 | 가입·로그인·로그아웃, 초안 생성, 계정·기록 조회를 목적별 경로와 핸들러로 구성했다. [인증 라우트](app.py#L116) · [기록 조회](app.py#L162) · [생성 라우트](app.py#L194) | 로그인과 생성, 조회를 서로 독립적으로 호출하고 검증할 수 있다. |
+| 요청·응답 형식 | 입력은 `Credentials`와 `ChatInput`으로 검사한다. 생성 응답과 기록 조회의 각 항목은 같은 대화 필드를 사용한다. [입력 스키마](app.py#L71) · [생성 응답](app.py#L231) | 클라이언트가 신규 답변과 불러온 기록을 같은 방식으로 표시한다. 응답은 별도의 Pydantic 모델 없이 일관된 JSON 필드로 관리한다. |
+| 인증 로직 재사용 | `user_for()`를 계정 확인, 채팅 생성, 기록 조회에서 공유한다. [인증 검사](app.py#L94) | 보호 경로마다 동일한 세션 검사를 적용한다. |
+| DB 접근 구분 | 연결과 초기화는 `connect()`, `lifespan()`, 사용자별 조회는 `history()`에 모았다. 가입·세션·대화 저장의 SQL은 각 핸들러에 있다. [연결](app.py#L35) · [조회](app.py#L153) · [저장](app.py#L219) | 연결 설정과 조회 조건을 재사용한다. 별도 저장소 계층이 없으므로 쓰기 로직은 핸들러에서 확인할 수 있다. |
+| 민감정보 관리 | 키는 서버 환경 변수로 읽는다. [`.env.example`](.env.example)에는 빈 키를 제공하고 [`.gitignore`](.gitignore)로 실제 `.env`와 DB 디렉터리를 제외한다. | 브라우저에는 생성 결과만 전달하고 키는 서버에 보관한다. 배포 시 Railway 변수로 주입한다. |
+| 브랜치와 PR | `main`을 기본 브랜치로 두고 설정, 구현, 배포 검증, 제출 문서 작업을 각 브랜치에서 진행했다. [설정 #1](https://github.com/Leesongha12/promo-chat/pull/1) · [구현 #2](https://github.com/Leesongha12/promo-chat/pull/2) · [배포 #3](https://github.com/Leesongha12/promo-chat/pull/3) · [문서 #4](https://github.com/Leesongha12/promo-chat/pull/4) | 변경 단위와 검증 결과를 PR에서 확인할 수 있다. 설정과 초기 기능 PR에 병합 커밋을 제외한 변경 커밋 10개가 기록되어 있다. |
+
+## 3. 설계 근거와 운영 추적
+
+| 평가 항목 | 구현 선택과 의미 | 근거 |
+|---|---|---|
+| REST 관점의 경로와 메서드 | 가입·로그인·로그아웃·생성에는 상태를 바꾸는 `POST`를 사용하고, 계정·기록 읽기에는 `GET`을 사용한다. | 위 API 명세 · [라우트 구현](app.py#L106) |
+| 인증·인가가 필요한 이유 | 초안과 기록은 계정에 속한다. 생성 전에 세션을 검사하고, 기록 조회에는 인증된 사용자 ID를 사용한다. | [접근 제어 검증](tests/test_chat.py#L26) · [계정 격리 검증](tests/test_chat.py#L35) |
+| 서버 호출과 키 보호 | 브라우저는 FastAPI에 요청하고 FastAPI만 OpenAI에 키를 보낸다. | [웹 요청](static/app.js#L76) · [AI 호출](app.py#L167) |
+| 실패 정책 | 타임아웃과 HTTP 오류를 구분해 응답하고 실패한 초안은 저장하지 않는다. 운영 로그에는 오류 유형이나 외부 상태 코드가 남는다. | [오류 정책 검증](tests/test_chat.py#L48) · [오류 처리](app.py#L205) |
+| 대화 기록의 활용 | 이전 초안의 후속 수정과 사용자별 결과 확인에 기록을 사용한다. 개발 중에는 저장 시각과 대화 ID로 요청 결과를 대조했다. | [기록 조회 API](app.py#L162) · [조회 SQL](scripts/check_logs.sql) |
+| 운영 로그 | 같은 `request_id`에 `request_received`, `ai_call_start`, `ai_call_success` 또는 `ai_call_failure`, `db_save_success` 또는 `db_save_failure`를 연결한다. 질문·응답 본문과 키는 운영 로그에 기록하지 않는다. | [구조화된 추적 로그](app.py#L195) · [성공 로그 증빙](docs/evidence/server-log.png) |
+| 역할과 Git 이력 | 1인 프로젝트로 주제와 요구사항을 정했고, API 키를 발급·설정했다. 실제 생성, 문맥 유지, 기록 조회, 로그아웃을 로컬에서 검증하고 캡처했다. Codex의 구현 정리, 테스트, 배포 설정, README와 PR 작업 지원을 활용했다. | [구현 PR #2](https://github.com/Leesongha12/promo-chat/pull/2) · [배포 검증 PR #3](https://github.com/Leesongha12/promo-chat/pull/3) · 아래 증빙 |
+
+## 실행 및 배포
+
+저장소를 복제하고 Python 3.12 환경에서 실행한다. 기본 모드에서는 키 없이 화면과 대화 저장을 확인할 수 있다.
 
 ```powershell
 python -m venv .venv
@@ -19,103 +97,36 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 .\.venv\Scripts\python.exe -m uvicorn app:app --reload
 ```
 
-브라우저에서 http://127.0.0.1:8000 을 열고 테스트 계정으로 가입한 뒤 로그인합니다. 쇼츠를 선택하고 아래 문장을 입력합니다.
+로컬 주소는 [http://127.0.0.1:8000](http://127.0.0.1:8000)이다. 실제 생성은 `.env`에 `AI_MODE=openai`와 OpenAI 키를 설정한 뒤 서버를 재시작한다.
 
-> 다섯 살 시한부 공녀를 살리기 위해 아빠가 백 번 넘게 회귀한 육아 로판입니다. 결말 공개 없이 30초 쇼츠 훅과 자막을 만들어 주세요.
-
-데모는 입력과 채널별 작성 형식을 표시합니다. 실제 초안을 받으려면 서버를 종료하고 `.env`의 `AI_MODE=openai`와 `AI_API_KEY`를 설정한 뒤 같은 실행 명령을 다시 사용합니다. 실제 호출에는 API 계정의 사용 가능 모델과 결제 설정이 필요합니다. 테스트할 때는 공개 가능한 작품 설정을 사용합니다.
-
-## 2~4단계 · 과제 시연
-
-1. 로그아웃하고 새로고침해 로그인 화면이 표시되는지 확인합니다. 로그인 없이 `POST /api/chat`을 호출하면 401을 반환합니다.
-2. 로그인 후 첫 질문에 작품을 소개하고 인스타그램으로 바꾼 다음 “같은 작품으로 캡션도 써 주세요”라고 요청합니다. 이전 질문·답변 최대 세 쌍이 현재 질문과 함께 전달됩니다. 서버를 재시작해도 같은 계정으로 기록을 볼 수 있습니다.
-3. 두 번째 테스트 계정을 만들어 첫 번째 계정의 기록이 보이지 않는지 확인합니다. 로그인된 브라우저에서 http://127.0.0.1:8000/api/me/chats 를 열면 DB에 저장된 최근 50건을 JSON으로 확인할 수 있습니다.
-4. 공백만 입력하면 422를 반환합니다. 로컬에서 `AI_MODE=openai`로 두고 키를 비운 뒤 재시작하면 502 안내와 `ai_call_failure` 로그를 확인할 수 있습니다. 정상 요청의 서버 로그에는 `request_received`, `ai_call_start`, `ai_call_success`, `db_save_success`가 같은 요청 ID로 남습니다.
-
-## 5단계 · 배포와 제출
-
-Linux 호스트에서 `python -m pip install -r requirements.txt`를 실행합니다. 외부 HTTPS 주소를 제공하는 호스팅 환경에서 아래 명령을 시작 명령으로 사용합니다. 앞단에서 HTTPS를 처리하고, `DB_PATH`를 재배포 후에도 유지되는 볼륨의 절대 경로로 지정합니다. 평가용 배포 환경에는 `AI_MODE=openai`, `AI_API_KEY`, `COOKIE_SECURE=true`를 설정합니다.
-
-```sh
-python -m uvicorn app:app --host 0.0.0.0 --port "${PORT:-8000}"
-```
-
-외부 평가용 서비스에서 가입, 로그인, 실제 초안 생성, 대화 기록 조회, 로그아웃을 검증했습니다. 후속 수정으로 문맥을 유지하는 동작은 아래 로컬 증빙에서 확인할 수 있습니다.
-
-## 시스템 구조
-
-브라우저 HTML·CSS·JS → FastAPI → AI API. FastAPI가 SQLite에서 세션과 최근 대화를 조회한 후, 생성한 초안을 대화 기록으로 저장하고 브라우저에 반환합니다.
-
-| API | 요청 예시 | 성공 응답 예시 |
-|---|---|---|
-| POST /api/register | `{"username":"writer01","password":"local-example"}` | 201 `{"ok":true}` |
-| POST /api/login | 가입과 동일 | `{"ok":true}`와 세션 쿠키 |
-| POST /api/logout | `{}` | `{"ok":true}` |
-| GET /api/me | 세션 쿠키 | `{"username":"writer01","mode":"demo"}` |
-| POST /api/chat | `{"channel":"shorts","question":"이 작품을 소개해 주세요"}` | `{"id":1,"created_at":"2026-12-08T00:00:00+00:00","channel":"shorts","question":"이 작품을 소개해 주세요","answer":"초안"}` |
-| GET /api/me/chats | 세션 쿠키 | 위 대화 객체의 배열 |
-
-| SQLite 테이블 | 필드 |
+| 환경 변수 | 용도 |
 |---|---|
-| users | id, username, salt, password_hash |
-| sessions | token_hash, user_id, expires_at |
-| chats | id, user_id, created_at(UTC), channel, question, answer |
+| `AI_MODE` | `demo` 또는 `openai` |
+| `AI_API_KEY` | 서버에서 사용할 비밀 키 |
+| `AI_MODEL` | 모델 ID. 기본값 `gpt-5.4-mini` |
+| `AI_CHAT_URL` | Chat Completions 전체 주소 |
+| `AI_TIMEOUT` | HTTP 타임아웃 초. 기본값 25 |
+| `DB_PATH` | SQLite 경로 |
+| `COOKIE_SECURE` | 로컬 HTTP는 `false`, 공개 HTTPS는 `true` |
 
-| 환경 변수 | 설정 |
-|---|---|
-| AI_MODE | demo 또는 openai |
-| AI_API_KEY | 서버에서만 읽는 API 키 |
-| AI_MODEL | 계정에서 사용 가능한 모델. 기본값 gpt-5.4-mini |
-| AI_CHAT_URL | 서버에서 호출하는 Chat Completions 전체 주소 |
-| AI_TIMEOUT | HTTP 요청 타임아웃(초) |
-| DB_PATH | SQLite 경로 |
-| COOKIE_SECURE | HTTPS 배포에서는 true, 로컬 HTTP에서는 false |
+배포는 [Dockerfile](Dockerfile)을 사용하며 서버는 `0.0.0.0`과 플랫폼의 `PORT`에 바인딩한다. Railway에서 `DB_PATH=/app/data/promo.sqlite3`, `COOKIE_SECURE=true`, `AI_MODE=openai`를 설정하고 API 키를 서비스 변수에 넣었다. 공개 HTTPS에서 가입, 로그인, OpenAI 생성, 기록 조회, 로그아웃을 검증했다.
 
-`.env.example`을 복사해 사용하고 실제 키는 `.env` 또는 배포 환경 변수에만 입력합니다. 애플리케이션의 운영 로그에는 질문, 답변, 비밀번호, API 키를 기록하지 않습니다.
+## 검증 결과와 증빙
 
-## 역할 기록
-
-1인 수행 전환. 송하는 서비스 주제와 요구사항을 정하고 OpenAI 키를 발급·설정했습니다. 로컬에서 최초 생성, 후속 수정, 기록 조회와 로그아웃을 검증하고 화면을 캡처했습니다. Codex는 구현 정리, 테스트, 문서와 GitHub 반영을 지원했습니다. 1인 수행에 대한 평가 기준은 운영진 확인이 필요합니다.
-
-## Git 이력과 검증
-
-기본 브랜치는 main입니다. 설정, 구현·검증, 배포 문서 작업을 브랜치에서 진행하고 PR로 병합했습니다.
-
-- [GitHub 저장소](https://github.com/Leesongha12/promo-chat)
-- [설정 PR #1](https://github.com/Leesongha12/promo-chat/pull/1)
-- [구현·검증 PR #2](https://github.com/Leesongha12/promo-chat/pull/2)
-- [공개 배포 검증 PR #3](https://github.com/Leesongha12/promo-chat/pull/3)
-
-`python -m unittest discover -s tests -v`로 가입, 로그인, 접근 제어, 사용자별 조회, 문맥 유지, AI 타임아웃과 HTTP 오류 후 복구를 검사합니다. 오류 테스트는 AI 응답을 모의 처리하며 키와 사용료가 필요 없습니다.
-
-로그인된 브라우저에서 `GET /api/me/chats`를 열면 최근 기록의 생성 시각, 질문, 응답을 확인할 수 있습니다. SQLite CLI가 설치된 환경에서는 `sqlite3 data/promo.sqlite3 ".read scripts/check_logs.sql"`로 사용자별 기록을 확인할 수 있습니다.
-
-Railway 서비스는 저장소의 Dockerfile로 배포했습니다. 볼륨은 /app/data에 연결하고 SQLite는 /app/data/promo.sqlite3에 저장합니다. 외부 HTTPS 주소에서 가입, 보안 쿠키 로그인, 실제 AI 생성, 사용자별 기록 조회와 로그아웃을 확인했습니다.
-
-Docker 환경에서는 `docker build -t promo-chat .`으로 이미지를 빌드합니다. 외부 배포는 HTTPS를 제공하는 환경에서 `COOKIE_SECURE=true`를 설정하고, `DB_PATH`를 영구 볼륨의 파일 경로로 지정합니다. API 키는 호스팅 비밀 변수로 설정합니다.
-
-## 로컬 실행 증빙
+`python -m unittest discover -s tests -v`로 접근 제어, 입력 검증, 문맥 유지와 계정별 기록 격리, AI 타임아웃·HTTP 오류 이후의 복구를 검증한다. 자동 오류 테스트는 외부 API 대신 모의 응답을 사용한다.
 
 ### 실제 쇼츠 생성과 후속 요청
-
-최초 작품 소개를 바탕으로 생성한 대본과, 첫 3초만 질문형으로 바꿔 달라는 후속 요청 및 수정 결과입니다.
 
 ![최초 생성 및 후속 요청 결과](docs/evidence/context.png)
 
 ### 사용자별 대화 기록
 
-로그인 상태에서 `/api/me/chats`를 열어 생성 시각, 원래 요청과 후속 요청, 응답이 저장된 것을 확인했습니다.
-
 ![사용자별 대화 기록 API 응답](docs/evidence/history.png)
 
 ### AI 호출과 DB 저장
 
-요청별로 같은 `request_id`에 요청 수신, AI 호출과 응답, DB 저장 성공이 기록됐습니다.
-
 ![AI 호출과 DB 저장 로그](docs/evidence/server-log.png)
 
 ### 비로그인 화면
-
-로그아웃 후에는 가입·로그인 화면이 표시됩니다. 비로그인 API 요청의 401 응답은 자동 검증에서도 확인합니다.
 
 ![로그아웃 후 인증 화면](docs/evidence/access.png)

@@ -75,11 +75,13 @@ python -m uvicorn app:app --host 0.0.0.0 --port "${PORT:-8000}"
 
 - [GitHub 저장소](https://github.com/Leesongha12/promo-chat)
 - [설정 PR #1](https://github.com/Leesongha12/promo-chat/pull/1)
-- 외부 평가용 서비스 URL은 배포와 외부망 검증을 완료한 뒤 기재합니다.
+- [외부 평가용 서비스](https://promo-chat-production.up.railway.app/)
 
 `python -m unittest discover -s tests -v`로 가입, 로그인, 접근 제어, 사용자별 조회, 문맥 유지, AI 타임아웃과 HTTP 오류 후 복구를 검사합니다. 오류 테스트는 AI 응답을 모의 처리하며 키와 사용료가 필요 없습니다.
 
 로그인된 브라우저에서 `GET /api/me/chats`를 열면 최근 기록의 생성 시각, 질문, 응답을 확인할 수 있습니다. SQLite CLI가 설치된 환경에서는 `sqlite3 data/promo.sqlite3 ".read scripts/check_logs.sql"`로 사용자별 기록을 확인할 수 있습니다.
+
+Railway 서비스는 저장소의 Dockerfile로 배포했습니다. 볼륨은 /app/data에 연결하고 SQLite는 /app/data/promo.sqlite3에 저장합니다. 외부 HTTPS 주소에서 가입, 보안 쿠키 로그인, 실제 AI 생성, 사용자별 기록 조회와 로그아웃을 확인했습니다.
 
 Docker 환경에서는 `docker build -t promo-chat .`으로 이미지를 빌드합니다. 외부 배포는 HTTPS를 제공하는 환경에서 `COOKIE_SECURE=true`를 설정하고, `DB_PATH`를 영구 볼륨의 파일 경로로 지정합니다. API 키는 호스팅 비밀 변수로 설정합니다.
 

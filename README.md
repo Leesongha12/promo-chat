@@ -161,6 +161,12 @@ db_save_success request_id=289e08db869cbd74 chat_id=2
 
 `python -m unittest discover -s tests -v`로 접근 제어, 입력 검증, 문맥 유지와 계정별 기록 격리, AI 타임아웃·HTTP 오류 이후의 복구를 검증한다. 자동 오류 테스트는 외부 API 대신 모의 응답을 사용한다.
 
+### 공개 HTTPS에서 실제 쇼츠 생성
+
+Railway 평가용 주소에서 로그인한 뒤, 달빛 도서관을 지키는 사서 이야기를 입력해 30초 홍보 대본을 생성했다. 주소 표시줄에는 공개 도메인이 보이며, 대화 기록에는 보낸 질문과 실제 생성 결과가 함께 표시된다.
+
+![공개 HTTPS 주소와 실제 쇼츠 대본 생성 결과](docs/evidence/public-generation.png)
+
 ### 실제 쇼츠 생성과 후속 요청
 
 ![최초 생성 및 후속 요청 결과](docs/evidence/context.png)

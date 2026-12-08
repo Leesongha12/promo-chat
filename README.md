@@ -2,14 +2,20 @@
 
 웹소설·웹툰 작가가 같은 작품의 홍보 문안을 채널마다 새로 쓰는 시간을 줄입니다. 작품 설정과 공개 가능한 장면을 넣고 쇼츠 대본, 인스타그램 캡션, X 게시물 초안을 생성하거나 후속 요청으로 수정합니다.
 
+## 평가용 서비스
+
+**[작품 홍보 챗봇 열기](https://promo-chat-production.up.railway.app/)**
+
+평가용 사이트에서 테스트 계정으로 가입하고 로그인한 뒤, 채널을 골라 작품 소개를 입력합니다. 같은 화면에서 후속 수정을 요청하고 대화 기록을 확인할 수 있습니다.
+
 ## 1단계 · 로컬 실행과 AI 응답
 
-Python 3.11 이상을 설치한 뒤 압축을 푼 폴더에서 PowerShell을 엽니다.
+Python 3.11 이상을 설치한 뒤 이 저장소를 복제한 폴더에서 PowerShell을 엽니다.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 .\.venv\Scripts\python.exe -m uvicorn app:app --reload
 ```
 
@@ -34,7 +40,7 @@ Linux 호스트에서 `python -m pip install -r requirements.txt`를 실행합�
 python -m uvicorn app:app --host 0.0.0.0 --port "${PORT:-8000}"
 ```
 
-외부 네트워크에서 가입, 로그인, 실제 초안 생성, 후속 요청, 기록 조회를 확인하고 평가용 URL과 GitHub 링크를 이 문서에 추가합니다. 기능 브랜치에서 검증한 변경을 커밋하고 PR로 병합합니다. 과제의 1인 수행 인정 여부와 팀원 중도 하차 시 커밋 기준 적용은 운영진에 확인합니다.
+외부 평가용 서비스에서 가입, 로그인, 실제 초안 생성, 대화 기록 조회, 로그아웃을 검증했습니다. 후속 수정으로 문맥을 유지하는 동작은 아래 로컬 증빙에서 확인할 수 있습니다.
 
 ## 시스템 구조
 
@@ -71,11 +77,14 @@ python -m uvicorn app:app --host 0.0.0.0 --port "${PORT:-8000}"
 
 1인 수행 전환. 송하는 서비스 주제와 요구사항을 정하고 OpenAI 키를 발급·설정했습니다. 로컬에서 최초 생성, 후속 수정, 기록 조회와 로그아웃을 검증하고 화면을 캡처했습니다. Codex는 구현 정리, 테스트, 문서와 GitHub 반영을 지원했습니다. 1인 수행에 대한 평가 기준은 운영진 확인이 필요합니다.
 
-## 검증과 제출
+## Git 이력과 검증
+
+기본 브랜치는 main입니다. 설정, 구현·검증, 배포 문서 작업을 브랜치에서 진행하고 PR로 병합했습니다.
 
 - [GitHub 저장소](https://github.com/Leesongha12/promo-chat)
 - [설정 PR #1](https://github.com/Leesongha12/promo-chat/pull/1)
-- [외부 평가용 서비스](https://promo-chat-production.up.railway.app/)
+- [구현·검증 PR #2](https://github.com/Leesongha12/promo-chat/pull/2)
+- [공개 배포 검증 PR #3](https://github.com/Leesongha12/promo-chat/pull/3)
 
 `python -m unittest discover -s tests -v`로 가입, 로그인, 접근 제어, 사용자별 조회, 문맥 유지, AI 타임아웃과 HTTP 오류 후 복구를 검사합니다. 오류 테스트는 AI 응답을 모의 처리하며 키와 사용료가 필요 없습니다.
 

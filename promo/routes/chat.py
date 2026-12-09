@@ -1,4 +1,3 @@
-import logging
 import os
 import secrets
 import sqlite3
@@ -11,10 +10,10 @@ from fastapi import APIRouter, HTTPException, Request
 from .. import database
 from ..ai import generate
 from ..authentication import CurrentUser
+from ..operational_logging import LOG
 from ..schemas import ChatInput
 
 router = APIRouter(tags=["채팅"])
-LOG = logging.getLogger("uvicorn.error")
 
 
 async def generate_with_logging(client, body, previous, rid):

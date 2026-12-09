@@ -169,6 +169,27 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 배포는 [Dockerfile](Dockerfile)을 사용하며 서버는 `0.0.0.0`과 플랫폼의 `PORT`에 바인딩한다. Railway에서 `DB_PATH=/app/data/promo.sqlite3`, `COOKIE_SECURE=true`, `AI_MODE=openai`를 설정하고 API 키를 서비스 변수에 넣었다. 공개 HTTPS에서 가입, 로그인, OpenAI 생성, 기록 조회, 로그아웃을 검증했다.
 
+### 운영 로그와 DB 영속성
+
+운영 이벤트는 콘솔과 SQLite 파일이 있는 디렉터리 아래의 `logs/runtime.log`에 기록한다. 로컬 기본값은 `data/logs/runtime.log`다. Railway에서는 같은 영속 볼륨의 `/app/data/promo.sqlite3`에 DB를 두고, 이 버전을 배포하면 `/app/data/logs/runtime.log`에 로그를 기록한다. 서버가 시작할 때 `logs` 폴더를 생성한다. 로그 시각은 UTC이며, 로그는 2 MiB 단위로 회전하며 이전 파일을 최대 3개 유지한다. [파일 로그 설정](promo/operational_logging.py)
+
+서버 수명 주기에는 `service_starting`, `service_ready`, 정상 종료의 `service_stopped`, 초기화 등 수명 주기 실패의 `service_lifespan_failure`를 기록한다. 강제 종료 시에는 종료 이벤트가 없을 수 있으므로, 마지막 요청의 이벤트와 다음 서버 시작 이벤트를 함께 본다. 컨테이너가 내려가 SSH가 연결되지 않으면 Railway 배포 로그에서 먼저 장애를 확인하고, 서비스가 다시 기동한 뒤 같은 볼륨의 파일을 확인한다.
+
+Railway 컨테이너에서 최근 파일 로그와 볼륨 마운트를 확인하는 명령이다.
+
+```sh
+df -P /app/data/promo.sqlite3
+tail -n 100 /app/data/logs/runtime.log
+```
+
+SQLite 파일은 읽기 전용으로 열어 무결성과 저장 건수를 확인할 수 있다.
+
+```sh
+python -c 'import sqlite3; db = sqlite3.connect("file:/app/data/promo.sqlite3?mode=ro", uri=True); print(db.execute("PRAGMA quick_check").fetchone()[0]); print("chats", db.execute("SELECT COUNT(*) FROM chats").fetchone()[0])'
+```
+
+영속성 검증은 같은 볼륨을 사용한 두 서버 실행에서 기존 기록이 조회되고 로그가 이어지는지 확인한다. 운영 데이터 확인에는 회원 정보나 대화 본문 대신 무결성 결과, 건수와 생성 시각을 사용한다.
+
 ## 평가자 재현 절차
 
 공개 서비스는 별도 설치 없이 브라우저에서 확인할 수 있다. 아래 예시는 검증용 가상 작품을 사용한다.

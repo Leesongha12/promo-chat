@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .. import database
 from ..ai import generate
-from ..authentication import user_for
+from ..authentication import CurrentUser
 from ..schemas import ChatInput
 
 router = APIRouter(tags=["채팅"])
@@ -41,8 +41,8 @@ async def generate_with_logging(client, body, previous, rid):
 # AI 실패와 타임아웃을 구분해 응답하고 요청 ID를 로그에 남긴다.
 
 @router.post("/api/chat")
-async def chat(body: ChatInput, request: Request):
-    user_id = user_for(request)["id"]
+async def chat(body: ChatInput, request: Request, user: CurrentUser):
+    user_id = user["id"]
     rid = secrets.token_hex(8)
     LOG.info("request_received request_id=%s user_id=%s", rid, user_id)
     try:
@@ -65,5 +65,5 @@ async def chat(body: ChatInput, request: Request):
 
 
 @router.get("/api/me/chats")
-def chats(request: Request):
-    return database.history(user_for(request)["id"], 50)
+def chats(user: CurrentUser):
+    return database.history(user["id"], 50)

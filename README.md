@@ -127,7 +127,7 @@ Swagger UI(`/docs`)는 API를 **인증**, **작품**, **채팅**, **문서 추�
 | 프로젝트 역할 구분 | 위 파일별 역할 표처럼 서버 시작, 라우팅, 스키마, 인증, AI 호출, SQLite 접근을 모듈로 구분했다. | 화면에서 요청을 받는 코드와 데이터 처리 코드의 위치를 빠르게 찾을 수 있다. |
 | 라우트 구분 | API를 인증, 작품, 채팅, 문서 추출로 묶었다. [인증 라우트](promo/routes/auth.py) · [채팅 생성과 기록 조회](promo/routes/chat.py) | 각 그룹별로 Swagger에서 요청을 찾아 검증할 수 있다. |
 | 요청·응답 형식 | 입력은 `Credentials`와 `ChatInput`으로 검사한다. 생성 응답과 기록 조회의 각 항목은 같은 대화 필드를 사용한다. [입력 스키마](promo/schemas.py#L6) · [생성 응답](promo/routes/chat.py#L59) | 클라이언트가 신규 답변과 불러온 기록을 같은 방식으로 표시한다. 응답은 별도의 Pydantic 모델 없이 일관된 JSON 필드로 관리한다. |
-| 인증 로직 재사용 | `user_for()`를 계정 확인, 채팅 생성, 기록 조회에서 공유한다. [인증 검사](promo/authentication.py#L19) | 보호 경로마다 동일한 세션 검사를 적용한다. |
+| 인증 로직 재사용 | 계정 확인, 채팅 생성·조회, 작품 등록·조회는 `CurrentUser`를 통해 FastAPI의 `Depends(user_for)`로 인증된 사용자를 받는다. 문서 추출은 같은 의존성을 실행해 접근을 확인한다. [인증 검사](promo/authentication.py) | 보호 경로마다 동일한 세션 검사를 적용한다. |
 | DB 접근 구분 | [`promo/database.py`](promo/database.py)에 SQLite 연결, 초기화와 계정·세션·대화의 조회 및 저장을 모았다. | 라우터는 SQL을 직접 실행하는 대신 DB 함수를 호출한다. 테이블과 쿼리를 한 위치에서 확인할 수 있다. |
 | 민감정보 관리 | 키는 서버 환경 변수로 읽는다. [`.env.example`](.env.example)에는 빈 키를 제공하고 [`.gitignore`](.gitignore)로 실제 `.env`와 DB 디렉터리를 제외한다. | 브라우저에는 생성 결과만 전달하고 키는 서버에 보관한다. 배포 시 Railway 변수로 주입한다. |
 | 브랜치와 PR | `main`을 기본 브랜치로 두고 설정, 구현, 배포 검증, 제출 문서 작업을 각 브랜치에서 진행했다. [설정 #1](https://github.com/Leesongha12/promo-chat/pull/1) · [구현 #2](https://github.com/Leesongha12/promo-chat/pull/2) · [배포 #3](https://github.com/Leesongha12/promo-chat/pull/3) · [문서 #4](https://github.com/Leesongha12/promo-chat/pull/4) | 변경 단위와 검증 결과를 PR에서 확인할 수 있다. 설정과 초기 기능 PR에 병합 커밋을 제외한 변경 커밋 10개가 기록되어 있다. |

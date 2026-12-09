@@ -1,7 +1,9 @@
 import hashlib
 import time
+from sqlite3 import Row
+from typing import Annotated
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 
 from . import database
 
@@ -16,7 +18,7 @@ def token_hash(token):
 # DB에는 원본 세션 토큰 대신 해시를 보관한다.
 
 
-def user_for(request: Request):
+def user_for(request: Request) -> Row:
     token = request.cookies.get("session", "")
     user = database.find_session_user(token_hash(token), int(time.time()))
     if user is None:
@@ -25,3 +27,5 @@ def user_for(request: Request):
 
 
 # 보호된 API에서 로그인한 사용자만 확인하는 공통 검사다.
+
+CurrentUser = Annotated[Row, Depends(user_for)]

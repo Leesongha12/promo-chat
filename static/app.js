@@ -151,21 +151,10 @@ function showTurn(turn) {
   history.prepend(card);
 }
 
-async function refresh() {
+async function refresh({afterLogin = false} = {}) {
+  let me;
   try {
-    const me = await api("/api/me");
-    document.querySelector("#account").textContent = me.username + (me.mode === "demo" ? " · 데모 모드" : "");
-    document.querySelector("#report-note").textContent = me.mode === "demo"
-      ? "데모 모드에서는 시놉시스를 분석하지 않고 리포트 형식 예시를 보여줘요. 예시는 내 대화 기록에 저장돼요."
-      : "분석을 요청하면 입력한 글이 AI로 전송되고, 결과와 함께 내 대화 기록에 저장돼요.";
-    const turns = await api("/api/me/chats");
-    const items = await api("/api/me/works");
-    history.replaceChildren();
-    turns.forEach(showTurn);
-    showWorks(items);
-    workspace.hidden = false;
-    chat.after(statusLine);
-    auth.hidden = true;
+    me = await api("/api/me");
   } catch (error) {
     workspace.hidden = true;
     history.replaceChildren();
@@ -174,8 +163,34 @@ async function refresh() {
     workStatus.textContent = "";
     auth.hidden = false;
     auth.after(statusLine);
-    if (error.status !== 401) statusLine.textContent = error.message;
+    const message = error.status === 401
+      ? "로그인 세션을 확인할 수 없습니다. 공개 작업실의 HTTPS 주소에서 쿠키를 허용한 뒤 다시 로그인해 주세요."
+      : "로그인 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    if (afterLogin) throw new Error(message);
+    if (error.status !== 401) statusLine.textContent = message;
+    return "";
   }
+
+  document.querySelector("#account").textContent = me.username + (me.mode === "demo" ? " · 데모 모드" : "");
+  document.querySelector("#report-note").textContent = me.mode === "demo"
+    ? "데모 모드에서는 시놉시스를 분석하지 않고 리포트 형식 예시를 보여줘요. 예시는 내 대화 기록에 저장돼요."
+    : "분석을 요청하면 입력한 글이 AI로 전송되고, 결과와 함께 내 대화 기록에 저장돼요.";
+  workspace.hidden = false;
+  chat.after(statusLine);
+  auth.hidden = true;
+
+  const [turns, items] = await Promise.allSettled([
+    api("/api/me/chats"),
+    api("/api/me/works"),
+  ]);
+  history.replaceChildren();
+  if (turns.status === "fulfilled") turns.value.forEach(showTurn);
+  showWorks(items.status === "fulfilled" ? items.value : []);
+  const message = turns.status === "rejected" || items.status === "rejected"
+    ? "작업실을 열었지만 일부 기록을 불러오지 못했습니다. 새로고침해 주세요."
+    : "";
+  if (!afterLogin) statusLine.textContent = message;
+  return message;
 }
 
 async function submit(form, work, status = statusLine) {
@@ -202,8 +217,10 @@ auth.addEventListener("submit", event => {
     const action = event.submitter?.value || "login";
     await api("/api/" + action, Object.fromEntries(new FormData(auth)));
     if (action === "register") return "가입했습니다. 같은 아이디와 비밀번호로 로그인해 주세요.";
+    auth.elements.password.value = "";
+    const message = await refresh({afterLogin: true});
     auth.reset();
-    await refresh();
+    return message;
   });
 });
 

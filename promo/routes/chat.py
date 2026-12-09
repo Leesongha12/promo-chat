@@ -28,6 +28,8 @@ async def generate_with_logging(client, body, previous, rid):
     except httpx.HTTPStatusError as exc:
         LOG.warning("ai_call_failure request_id=%s cause=HTTPStatusError upstream_status=%s",
                     rid, exc.response.status_code)
+        if exc.response.status_code == 401:
+            raise HTTPException(502, "AI API 키 인증에 실패했습니다. 서버의 키 설정을 확인해 주세요. (AI_AUTH_ERROR)") from exc
         raise HTTPException(502, "초안을 생성하지 못했습니다. 다시 시도해 주세요. (AI_ERROR)") from exc
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
         LOG.warning("ai_call_failure request_id=%s cause=%s", rid, type(exc).__name__)
@@ -44,7 +46,7 @@ async def chat(body: ChatInput, request: Request):
     rid = secrets.token_hex(8)
     LOG.info("request_received request_id=%s user_id=%s", rid, user_id)
     try:
-        previous = database.history(user_id, 3)
+        previous = [] if body.channel == "report" else database.history(user_id, 3, drafts_only=True)
     except sqlite3.Error:
         LOG.error("db_read_error request_id=%s", rid)
         raise HTTPException(503, "대화 기록을 불러오지 못했습니다.")

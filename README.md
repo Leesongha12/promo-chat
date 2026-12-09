@@ -21,6 +21,18 @@
 
 이 프로젝트에서 구현한 범위는 웹 화면, 계정과 로그인, AI 요청 처리, 대화 저장과 조회, 외부 접속이 가능한 배포다. [평가용 챗봇](https://promo-chat-production.up.railway.app/)에서는 개발 도구를 설치하지 않고 이 흐름을 체험할 수 있다.
 
+### 새 기능 · 작품 등록과 홍보 리포트
+
+1. **작품 등록** — 로그인한 뒤 **내 작품 · 작품 등록**에서 제목과 시놉시스를 저장한다. 등록한 작품은 같은 계정으로 다시 로그인하면 목록에서 볼 수 있다.
+2. **시놉시스 준비** — 등록한 작품의 시놉시스를 리포트 입력칸에 넣거나, 직접 입력하거나, 파일에서 불러온다. 분석 전에 입력칸에서 내용을 확인하고 수정할 수 있다.
+3. **리포트 생성** — **리포트 만들기**를 누르면 홍보 플랫폼 추천과 추천 근거, 캐릭터의 매력, 홍보에 쓸 장면과 끊을 지점, 스포일러 경계가 **내 대화 기록**에 저장된다.
+
+지원 파일은 한글 HWP 5.0·HWPX, 워드 DOCX, UTF-8 TXT·MD다. 파일은 최대 25MB이며 본문 앞부분을 최대 12,000자까지 불러온다. 암호가 걸린 문서와 구형 워드 DOC는 지원하지 않는다. 실제 분석에는 로컬 서버의 `AI_MODE=openai` 설정이 필요하다. 데모 모드에서는 리포트 형식 예시를 표시한다.
+
+작품 등록은 로그인한 계정의 `GET /api/me/works`와 `POST /api/me/works`에서 조회하고 저장한다. 등록 단계에서는 AI를 호출하지 않는다. [작품 등록 코드](promo/routes/works.py) · [로컬 실제 리포트 생성 화면](docs/evidence/work-report-live.jpg)
+
+리포트는 로그인 상태에서 `POST /api/chat`의 `channel=report`로 요청한다. 한글·워드 파일은 인증된 `POST /api/synopsis/extract?format=hwp|hwpx|docx`로 보내 서버 메모리에서 본문을 추출한다. 이 단계에서는 파일을 보관하거나 AI를 호출하지 않는다. 리포트 생성 버튼을 누르면 확인한 텍스트만 AI에 전송하고 질문·결과를 계정별 대화 기록에 저장한다. [문서 추출 코드](promo/documents.py) 리포트는 해당 요청의 시놉시스만 분석하고, 일반 초안 요청에서는 최근 홍보 대화만 문맥으로 사용한다. [입력 검사](promo/schemas.py) · [리포트 지침](promo/ai.py)
+
 ## 1. 서비스 구현과 동작 검증
 
 ### 시스템 구조
@@ -88,6 +100,8 @@ flowchart LR
 | `GET /api/me` | 세션 쿠키 | 200 `{"username":"writer01","mode":"openai"}` |
 | `POST /api/chat` | 세션 쿠키, `{"channel":"shorts","question":"결말 없이 소개해 주세요."}` | 200 `{"id":1,"created_at":"2026-12-08T00:00:00Z","channel":"shorts","question":"결말 없이 소개해 주세요.","answer":"홍보 초안"}` |
 | `GET /api/me/chats` | 세션 쿠키 | 200 대화 객체 배열. 기록이 없으면 `[]` |
+| `POST /api/me/works` | 세션 쿠키, `{"title":"달빛 도서관","synopsis":"사서가 사라진 책을 찾는다."}` | 201 `{"id":1,"title":"달빛 도서관","synopsis":"사서가 사라진 책을 찾는다."}` |
+| `GET /api/me/works` | 세션 쿠키 | 200 등록 작품 배열. 등록한 작품이 없으면 `[]` |
 
 ### DB 구조와 확인 방법
 
@@ -96,8 +110,9 @@ flowchart LR
 | `users` | `id`, `username`, `salt`, `password_hash` | 계정 식별과 비밀번호 검증 |
 | `sessions` | `token_hash`, `user_id`, `expires_at` | 세션 소유자와 만료 시각 관리 |
 | `chats` | `id`, `user_id`, `created_at`, `channel`, `question`, `answer` | 사용자별 생성 시각, 요청과 답변 추적 |
+| `works` | `id`, `user_id`, `title`, `synopsis` | 계정별 작품과 시놉시스 보관 |
 
-`sessions.user_id`와 `chats.user_id`는 `users.id`를 참조한다. 대화 조회는 `chats(user_id, id)` 인덱스를 사용한다. [SQLite 초기화](promo/database.py#L18)
+`sessions.user_id`, `chats.user_id`, `works.user_id`는 `users.id`를 참조한다. 대화와 작품 목록은 각 테이블의 `(user_id, id)` 인덱스를 사용한다. [SQLite 초기화](promo/database.py#L18)
 
 1. **공개 서비스 확인** — 로그인한 브라우저에서 [내 대화 기록 API](https://promo-chat-production.up.railway.app/api/me/chats)를 열고 `created_at`, `question`, `answer`를 확인한다. 현재 계정의 최근 50건만 반환한다.
 2. **로컬 DB 확인** — 기본 경로는 `data/promo.sqlite3`이다. [조회 SQL](scripts/check_logs.sql)의 `writer01`을 테스트 계정으로 바꾸고, SQLite CLI에서 `sqlite3 data/promo.sqlite3 ".read scripts/check_logs.sql"`을 실행한다.
@@ -179,7 +194,8 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 |---|---|---|
 | 비로그인 요청 | 401, `{"detail":"로그인해 주세요."}` | 공개 기록 API 또는 [접근 제어 테스트](tests/test_chat.py#L26) |
 | 공백만 있는 질문 | 422, FastAPI 검증 오류의 `detail` 배열 | [입력 검증 테스트](tests/test_chat.py#L35) |
-| AI HTTP 오류 | 502, `{"detail":"초안을 생성하지 못했습니다. 다시 시도해 주세요. (AI_ERROR)"}` | 자동 테스트에서 외부 API의 401을 모의 처리하고 실패 기록이 저장되지 않는지 확인 |
+| AI 키 인증 실패 | 502와 `AI_AUTH_ERROR` 안내 | 자동 테스트에서 외부 API의 401을 재현하고 실패 기록이 저장되지 않는지 확인 |
+| 기타 AI HTTP 오류 | 502와 `AI_ERROR` 안내 | [오류 처리](promo/routes/chat.py) |
 | AI 타임아웃 | 504, `{"detail":"응답이 지연되고 있습니다. 다시 시도해 주세요. (AI_TIMEOUT)"}` | 자동 테스트에서 HTTP 읽기 타임아웃을 모의 처리하고 이후 요청이 200으로 복구되는지 확인 |
 | DB 저장 실패 | 503, `{"detail":"대화를 저장하지 못했습니다. 다시 시도해 주세요. (DB_ERROR)"}` | [저장 예외 처리 코드](promo/routes/chat.py#L52)에서 확인. 공개 서비스의 DB를 고의로 중단하는 검증은 수행하지 않았다. |
 
@@ -199,6 +215,36 @@ db_save_success request_id=289e08db869cbd74 chat_id=2
 같은 `request_id`로 요청이 AI 응답과 DB 저장까지 이어졌는지 확인한다. 마지막 `chat_id=2`를 로그인 상태의 [기록 조회 증빙](docs/evidence/history.png)에서 `id=2`와 대조하면 저장된 생성 시각·질문·답변을 찾을 수 있다. 실패 요청은 `ai_call_failure`에서 원인 유형이나 외부 HTTP 상태를, 저장 실패는 `db_save_failure`에서 확인한다. 접근 로그와 운영 이벤트 로그에는 API 키나 질문·답변 내용을 출력하지 않는다.
 
 ## 검증 결과와 증빙
+
+### 디자인 변경 전후
+
+기준 커밋 [`4d5a88f`](https://github.com/Leesongha12/promo-chat/commit/4d5a88f)과 현재 로컬 작업본을 별도 서버에서 실행해 같은 크기의 브라우저 화면으로 비교했다. 기준 화면은 제목과 로그인 양식을 한 열에 배치한다. 변경 후 화면은 왼쪽에 작업실 브랜드와 일러스트, 오른쪽에 로그인 카드와 작업 영역을 배치한다. 변경 후 이미지는 이 저장소의 현재 작업본을 촬영했다.
+
+| 변경 전 · 기준 커밋 | 변경 후 · 현재 로컬 작업본 |
+|---|---|
+| ![기준 커밋의 작품 홍보 챗봇 로그인 화면](docs/evidence/design-before-4d5a88f.jpg) | ![일러스트와 로그인 카드를 배치한 작가 홍보 작업실](docs/evidence/design-after-workspace.jpg) |
+
+### 과제 필수 요건별 검증
+
+| 확인 항목 | 검증 내용과 증빙 |
+|---|---|
+| 웹 UI와 로그인 | 공개 HTTPS 화면에서 로그인 후 질문을 보내고 같은 화면에서 실제 쇼츠 결과를 확인했다. 가입·로그인과 비로그인 채팅 차단은 통합 테스트에서도 검증한다. [실제 쇼츠 생성](docs/evidence/public-generation.png) · [접근 제어 테스트](tests/test_chat.py) |
+| 서버 측 AI 호출과 문맥 | 서버가 같은 계정의 최근 초안 대화 최대 3건을 모델 요청에 포함한다. [최초 생성과 후속 수정 화면](docs/evidence/context.png) · [AI 요청 구성](promo/ai.py) |
+| 대화 저장·조회 및 운영 추적 | 사용자 ID와 생성 시각, 질문, 응답을 SQLite에 저장한다. API나 SQL로 조회하고, 서버 로그의 요청 ID와 대화 ID를 대조할 수 있다. [사용자별 기록 조회](docs/evidence/history.png) · [운영 로그](docs/evidence/server-log.png) · [조회 SQL](scripts/check_logs.sql) |
+| 입력 검증과 장애 복구 | 공백 입력과 길이 제한을 확인한다. 테스트에서 AI 인증 실패와 타임아웃을 재현하고, 실패한 요청이 저장되지 않으며 다음 요청이 성공하는지 확인했다. [통합 테스트](tests/test_chat.py) |
+| 공개 배포 | 2026-12-09 외부 HTTPS에서 작업실 페이지가 200을, 비로그인 기록 API가 401을 반환하는 것을 확인했다. [공개 서비스](https://promo-chat-production.up.railway.app/) · [내 대화 기록 API](https://promo-chat-production.up.railway.app/api/me/chats) |
+| 브랜치·PR·커밋 | 개인 프로젝트로 진행했다. 확인한 `origin/main` 이력에는 Leesongha12의 비병합 커밋 18개와 PR 병합 9건이 있다. PR #9는 `codex/backend-structure`에서 `main`으로 백엔드 구조 정리 커밋을 병합했다. [PR 병합 화면](docs/evidence/pr-9-merge.jpg) · [PR #9](https://github.com/Leesongha12/promo-chat/pull/9) · [커밋 이력](https://github.com/Leesongha12/promo-chat/commits/main/) |
+| 실행 설정과 민감정보 | 저장소에는 변수 이름과 기본값을 담은 예시 파일을 두고, 실제 `.env`는 Git 추적에서 제외했다. [환경 변수 예시](.env.example) · [Git 제외 규칙](.gitignore) · [실행 및 배포](#실행-및-배포) |
+
+### 새 기능의 저장과 접근 제어
+
+가상 작품 **달빛 도서관**을 등록하고 새로고침한 뒤 목록에서 다시 불러왔다. 로그아웃 후 작품 조회 API가 401과 로그인 안내를 반환했다. 두 계정 간 작품 격리는 자동 테스트로 확인했다. [등록 작품과 입력 화면](docs/evidence/work-registration-persistence.jpg) · [비로그인 작품 조회 화면](docs/evidence/works-auth-required.jpg) · [테스트 코드](tests/test_chat.py)
+
+### 로컬 작품 홍보 리포트 실제 생성
+
+시놉시스를 불러와 OpenAI 모드에서 리포트를 생성했다. 화면은 **내 대화 기록**에 저장된 결과 중 홍보 플랫폼 추천 부분을 보여준다.
+
+![내 대화 기록에 표시된 실제 작품 홍보 리포트의 플랫폼 추천](docs/evidence/work-report-live.jpg)
 
 `python -m unittest discover -s tests -v`로 접근 제어, 입력 검증, 문맥 유지와 계정별 기록 격리, AI 타임아웃·HTTP 오류 이후의 복구를 검증한다. 자동 오류 테스트는 외부 API 대신 모의 응답을 사용한다.
 

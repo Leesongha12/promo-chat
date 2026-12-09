@@ -38,7 +38,14 @@
           <button type="button" id="logout" class="secondary">로그아웃</button>
         </header>
 
-        <details class="composer works">
+        <nav class="workspace-nav" aria-label="작업실 메뉴">
+          <a href="/">홈</a>
+          <a href="/works">내 작품</a>
+          <a href="/chat">리포트·초안</a>
+          <a href="/history">대화 기록</a>
+        </nav>
+
+        <details id="works-panel" class="composer works">
           <summary>내 작품 · 작품 등록</summary>
           <form id="work-form">
             <label for="work-title">작품 제목</label>
@@ -78,7 +85,7 @@
           <button id="generate-button"><span id="generate-label">리포트 만들기</span><span aria-hidden="true">→</span></button>
         </form>
 
-        <section class="history" aria-labelledby="history-title">
+        <section id="history-panel" class="history" aria-labelledby="history-title">
           <h2 id="history-title">내 대화 기록</h2>
           <div id="history"></div>
           <p class="history-empty muted">리포트나 초안을 만들면 이곳에 기록이 저장돼요.</p>

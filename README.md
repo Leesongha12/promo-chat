@@ -70,7 +70,7 @@ flowchart LR
 | [`promo/authentication.py`](promo/authentication.py) | 비밀번호와 세션 토큰을 해시하고, 보호된 API에서 재사용하는 로그인 검사를 제공한다. |
 | [`promo/routes/auth.py`](promo/routes/auth.py) | 가입, 로그인, 로그아웃, 현재 사용자 확인 요청을 받는다. |
 | [`promo/routes/chat.py`](promo/routes/chat.py) | 질문 한 건의 처리 순서를 연결하고, 실패 시 상태 코드와 운영 로그를 남긴다. |
-| [`promo/routes/history.py`](promo/routes/history.py) | 로그인한 사용자의 대화 기록을 화면과 조회 API에 전달한다. |
+| [`promo/routes/pages.py`](promo/routes/pages.py) | 홈, 작품, 리포트·초안, 대화 기록 페이지의 주소를 제공한다. |
 | [`promo/ai.py`](promo/ai.py) | 채널 지침과 최근 대화로 모델 요청을 구성하고 OpenAI 응답에서 초안 텍스트를 읽는다. |
 | [`promo/database.py`](promo/database.py) | SQLite 초기화와 계정·세션·대화의 조회 및 저장 SQL을 담당한다. |
 | [`static/`](static/) | 입력 화면과 스타일을 제공하고, 브라우저에서 API를 호출해 답변을 표시한다. |
@@ -89,6 +89,8 @@ flowchart LR
 | 입력 검증 | `ChatInput`이 채널을 제한하고, 질문의 앞뒤 공백을 제거한 뒤 1~3,000자 범위인지 검사한다. [`ChatInput`](promo/schemas.py#L12) | 빈 입력과 과도한 입력이 AI 호출로 이어지지 않는다. 공백만 보내면 422를 반환한다. |
 
 ### API 명세
+
+Swagger UI(`/docs`)는 API를 **인증**, **작품**, **채팅**, **문서 추출**로 묶는다. 대화 생성과 기록 조회는 모두 채팅 그룹에 있다. 화면은 홈(`/`), 내 작품(`/works`), 리포트·초안(`/chat`), 대화 기록(`/history`)으로 직접 열 수 있다.
 
 요청 본문과 응답은 JSON을 사용한다. 인증이 필요한 경로는 로그인 과정에서 발급된 `session` 쿠키를 사용한다.
 
@@ -123,7 +125,7 @@ flowchart LR
 | 평가 항목 | 구현 구조와 코드 | 설계 이유 |
 |---|---|---|
 | 프로젝트 역할 구분 | 위 파일별 역할 표처럼 서버 시작, 라우팅, 스키마, 인증, AI 호출, SQLite 접근을 모듈로 구분했다. | 화면에서 요청을 받는 코드와 데이터 처리 코드의 위치를 빠르게 찾을 수 있다. |
-| 라우트 구분 | 가입·로그인·로그아웃, 초안 생성, 계정·기록 조회를 목적별 경로와 핸들러로 구성했다. [인증 라우트](promo/routes/auth.py#L22) · [기록 조회](promo/routes/history.py#L9) · [생성 라우트](promo/routes/chat.py#L41) | 로그인과 생성, 조회를 서로 독립적으로 호출하고 검증할 수 있다. |
+| 라우트 구분 | API를 인증, 작품, 채팅, 문서 추출로 묶었다. [인증 라우트](promo/routes/auth.py) · [채팅 생성과 기록 조회](promo/routes/chat.py) | 각 그룹별로 Swagger에서 요청을 찾아 검증할 수 있다. |
 | 요청·응답 형식 | 입력은 `Credentials`와 `ChatInput`으로 검사한다. 생성 응답과 기록 조회의 각 항목은 같은 대화 필드를 사용한다. [입력 스키마](promo/schemas.py#L6) · [생성 응답](promo/routes/chat.py#L59) | 클라이언트가 신규 답변과 불러온 기록을 같은 방식으로 표시한다. 응답은 별도의 Pydantic 모델 없이 일관된 JSON 필드로 관리한다. |
 | 인증 로직 재사용 | `user_for()`를 계정 확인, 채팅 생성, 기록 조회에서 공유한다. [인증 검사](promo/authentication.py#L19) | 보호 경로마다 동일한 세션 검사를 적용한다. |
 | DB 접근 구분 | [`promo/database.py`](promo/database.py)에 SQLite 연결, 초기화와 계정·세션·대화의 조회 및 저장을 모았다. | 라우터는 SQL을 직접 실행하는 대신 DB 함수를 호출한다. 테이블과 쿼리를 한 위치에서 확인할 수 있다. |
@@ -138,7 +140,7 @@ flowchart LR
 | 인증·인가가 필요한 이유 | 초안과 기록은 계정에 속한다. 생성 전에 세션을 검사하고, 기록 조회에는 인증된 사용자 ID를 사용한다. | [접근 제어 검증](tests/test_chat.py#L26) · [계정 격리 검증](tests/test_chat.py#L35) |
 | 서버 호출과 키 보호 | 브라우저는 FastAPI에 요청하고 FastAPI만 OpenAI에 키를 보낸다. | [웹 요청](static/app.js#L76) · [AI 호출](promo/ai.py#L26) |
 | 실패 정책 | 타임아웃과 HTTP 오류를 구분해 응답하고 실패한 초안은 저장하지 않는다. 운영 로그에는 오류 유형이나 외부 상태 코드가 남는다. | [오류 정책 검증](tests/test_chat.py#L48) · [오류 처리](promo/routes/chat.py#L20) |
-| 대화 기록의 활용 | 이전 초안의 후속 수정과 사용자별 결과 확인에 기록을 사용한다. 개발 중에는 저장 시각과 대화 ID로 요청 결과를 대조했다. | [기록 조회 API](promo/routes/history.py#L9) · [조회 SQL](scripts/check_logs.sql) |
+| 대화 기록의 활용 | 이전 초안의 후속 수정과 사용자별 결과 확인에 기록을 사용한다. 개발 중에는 저장 시각과 대화 ID로 요청 결과를 대조했다. | [기록 조회 API](promo/routes/chat.py) · [조회 SQL](scripts/check_logs.sql) |
 | 운영 로그 | 같은 `request_id`에 `request_received`, `ai_call_start`, `ai_call_success` 또는 `ai_call_failure`, `db_save_success` 또는 `db_save_failure`를 연결한다. 질문·응답 본문과 키는 운영 로그에 기록하지 않는다. | [구조화된 추적 로그](promo/routes/chat.py#L42) · [성공 로그 증빙](docs/evidence/server-log.png) |
 | 역할과 Git 이력 | 1인 프로젝트로 주제와 요구사항을 정했고, API 키를 발급·설정했다. 실제 생성, 문맥 유지, 기록 조회, 로그아웃을 로컬에서 검증하고 캡처했다. Codex의 구현 정리, 테스트, 배포 설정, README와 PR 작업 지원을 활용했다. | [구현 PR #2](https://github.com/Leesongha12/promo-chat/pull/2) · [배포 검증 PR #3](https://github.com/Leesongha12/promo-chat/pull/3) · 아래 증빙 |
 

@@ -67,6 +67,9 @@ h2 { font-size: clamp(1.35rem, 3vw, 1.85rem); letter-spacing: -.055em; line-heig
 .auth > label, .composer > label { display: block; margin-bottom: 1rem; font-weight: 700; }
 .composer > h2 { margin-bottom: 1.35rem; }
 .works { margin-bottom: 1rem; }
+.workspace-nav { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0 0 1rem; }
+.workspace-nav a { color: #263e9d; }
+.workspace-nav a[aria-current="page"] { font-weight: 700; }
 .works summary { cursor: pointer; font-weight: 700; }
 .works form, #saved-works { margin-top: 1rem; }
 .works label { display: block; margin-top: .75rem; font-weight: 700; }

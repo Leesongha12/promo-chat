@@ -13,7 +13,7 @@ from ..ai import generate
 from ..authentication import user_for
 from ..schemas import ChatInput
 
-router = APIRouter()
+router = APIRouter(tags=["채팅"])
 LOG = logging.getLogger("uvicorn.error")
 
 
@@ -62,3 +62,8 @@ async def chat(body: ChatInput, request: Request):
 
 
 # 로그인 확인부터 기록 저장과 화면 응답까지 순서대로 연결한다.
+
+
+@router.get("/api/me/chats")
+def chats(request: Request):
+    return database.history(user_for(request)["id"], 50)

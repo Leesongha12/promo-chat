@@ -8,12 +8,14 @@ import httpx
 from fastapi.testclient import TestClient
 
 import app
+from promo import database
+from promo.routes import chat
 
 
 class ChatTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.object(app, "DB", Path(directory) / "test.sqlite3"))
+        self.enterContext(patch.object(database, "DB", Path(directory) / "test.sqlite3"))
         self.enterContext(patch.dict(os.environ, {"AI_MODE": "demo", "COOKIE_SECURE": "false"}))
         self.client = self.enterContext(TestClient(app.app))
         self.question = {"channel": "shorts", "question": "Write a teaser."}
@@ -54,8 +56,8 @@ class ChatTests(unittest.TestCase):
             (httpx.HTTPStatusError("rejected", request=request, response=unauthorized), 502, "AI_ERROR"),
         ]
         for error, status, code in failures:
-            with self.subTest(code=code), patch.object(app, "generate", AsyncMock(side_effect=error)):
-                with self.assertLogs(app.LOG, level="WARNING") as captured:
+            with self.subTest(code=code), patch.object(chat, "generate", AsyncMock(side_effect=error)):
+                with self.assertLogs(chat.LOG, level="WARNING") as captured:
                     result = self.client.post("/api/chat", json=self.question)
                 self.assertEqual(result.status_code, status)
                 self.assertIn(code, result.json()["detail"])

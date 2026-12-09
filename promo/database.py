@@ -33,8 +33,31 @@ def initialize():
                 question TEXT NOT NULL, answer TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS chats_user ON chats(user_id, id);
+            CREATE TABLE IF NOT EXISTS works (
+                id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL, synopsis TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS works_user ON works(user_id, id);
         """)
 # 기존 DB를 유지하면서 필요한 테이블과 인덱스를 준비한다.
+
+
+def list_works(user_id):
+    with closing(connect()) as db:
+        rows = db.execute(
+            "SELECT id, title, synopsis FROM works WHERE user_id = ? ORDER BY id DESC",
+            (user_id,),
+        )
+        return [dict(row) for row in rows]
+
+
+def create_work(user_id, title, synopsis):
+    with closing(connect()) as db, db:
+        cursor = db.execute(
+            "INSERT INTO works (user_id, title, synopsis) VALUES (?, ?, ?)",
+            (user_id, title, synopsis),
+        )
+        return {"id": cursor.lastrowid, "title": title, "synopsis": synopsis}
 
 
 def create_user(username, salt, password_digest):
@@ -81,10 +104,12 @@ def delete_session(digest):
 
 # 로그아웃한 세션의 서버 기록을 삭제한다.
 
-def history(user_id, limit):
+def history(user_id, limit, *, drafts_only=False):
+    channel_filter = " AND channel <> 'report'" if drafts_only else ""
     with closing(connect()) as db:
         rows = db.execute(
-            "SELECT id, created_at, channel, question, answer FROM chats WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            "SELECT id, created_at, channel, question, answer FROM chats "
+            f"WHERE user_id = ?{channel_filter} ORDER BY id DESC LIMIT ?",
             (user_id, limit),
         ).fetchall()
     return [dict(row) for row in reversed(rows)]

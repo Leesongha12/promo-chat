@@ -6,7 +6,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from .. import database
-from ..authentication import password_hash, token_hash, user_for
+from ..authentication import CurrentUser, password_hash, token_hash
 from ..schemas import Credentials
 
 router = APIRouter(tags=["인증"])
@@ -14,8 +14,8 @@ SESSION_LIFETIME = 86400
 
 
 @router.get("/api/me")
-def me(request: Request):
-    return {"username": user_for(request)["username"], "mode": os.getenv("AI_MODE", "demo")}
+def me(user: CurrentUser):
+    return {"username": user["username"], "mode": os.getenv("AI_MODE", "demo")}
 # 화면에 로그인 계정과 현재 AI 모드를 알려준다.
 
 

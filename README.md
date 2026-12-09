@@ -92,14 +92,14 @@ scripts/check_logs.sql         저장된 사용자별 대화 확인 SQL
 
 | 화면 또는 API | 호출 순서와 코드 위치 |
 |---|---|
-| 서버 시작 | [`app.lifespan()`](app.py#L15) → [`operational_logging.persistent_logging()`](promo/operational_logging.py#L10) → [`database.initialize()`](promo/database.py#L18) → HTTP 클라이언트를 `app.state.ai`에 보관 |
+| 서버 시작 | [`app.lifespan()`](app.py#L16) → [`operational_logging.persistent_logging()`](promo/operational_logging.py#L10) → [`database.initialize()`](promo/database.py#L18) → HTTP 클라이언트를 `app.state.ai`에 보관 |
 | 작업실 페이지 열기 | [`pages.workspace_page()`](promo/routes/pages.py#L13) → [`static/index.html`](static/index.html) → [`showPage()`](static/app.js#L19)로 URL에 맞는 영역 표시 → [`refresh()`](static/app.js#L169)로 로그인 상태와 목록 확인 |
 | 회원가입과 로그인 | [인증 폼 제출](static/app.js#L229) → [`auth.register()`](promo/routes/auth.py#L23) / [`auth.login()`](promo/routes/auth.py#L34) → [`password_hash()`](promo/authentication.py#L11) → [`database.create_user()`](promo/database.py#L63) 또는 [`database.create_session()`](promo/database.py#L80) |
 | 보호된 API의 공통 인증 | [`CurrentUser = Annotated[Row, Depends(user_for)]`](promo/authentication.py#L31) → [`user_for()`](promo/authentication.py#L21)가 쿠키 토큰을 해시 → [`database.find_session_user()`](promo/database.py#L90)가 세션 소유자와 만료 시각 확인 |
 | 작품 등록과 조회 | [작품 폼 제출](static/app.js#L242) → [`works.register_work()`](promo/routes/works.py#L16) → [`database.create_work()`](promo/database.py#L54). 조회는 [`works.works()`](promo/routes/works.py#L11) → [`database.list_works()`](promo/database.py#L45) → [`showWorks()`](static/app.js#L32) |
 | 문서에서 시놉시스 추출 | [`loadSynopsis()`](static/app.js#L83) → [`readSynopsis()`](static/app.js#L55). TXT·MD는 브라우저에서 처리하며, HWP·HWPX·DOCX는 [`synopsis.synopsis_text()`](promo/routes/synopsis.py#L13) → [`documents.extract_text()`](promo/documents.py#L135) → 입력칸에 본문 표시 |
-| 리포트·홍보 초안 생성 | [채팅 폼 제출](static/app.js#L294) → [`ChatInput`](promo/schemas.py#L12) 및 `CurrentUser` → [`chat.chat()`](promo/routes/chat.py#L43) → [`generate_with_logging()`](promo/routes/chat.py#L19) → [`ai.generate()`](promo/ai.py#L50)·[`build_messages()`](promo/ai.py#L30) → [`database.save_chat()`](promo/database.py#L119) → [`showTurn()`](static/app.js#L148) |
-| 대화 기록 다시 열기 | [`refresh()`](static/app.js#L169) → `GET /api/me/chats` → [`chat.chats()`](promo/routes/chat.py#L67) → [`database.history()`](promo/database.py#L107) → [`showTurn()`](static/app.js#L148) |
+| 리포트·홍보 초안 생성 | [채팅 폼 제출](static/app.js#L294) → [`ChatInput`](promo/schemas.py#L12) 및 `CurrentUser` → [`chat.chat()`](promo/routes/chat.py#L45) → [`generate_with_logging()`](promo/routes/chat.py#L19) → [`ai.generate()`](promo/ai.py#L50)·[`build_messages()`](promo/ai.py#L30) → [`database.save_chat()`](promo/database.py#L119) → [`showTurn()`](static/app.js#L148) |
+| 대화 기록 다시 열기 | [`refresh()`](static/app.js#L169) → `GET /api/me/chats` → [`chat.chats()`](promo/routes/chat.py#L73) → [`database.history()`](promo/database.py#L107) → [`showTurn()`](static/app.js#L148) |
 
 브라우저 개발자도구에서 추적할 때는 **Network에 표시된 요청 경로 → `routes/`의 데코레이터 → 핸들러 → 호출 함수** 순서로 찾는다. 예를 들어 `POST /api/chat`은 `promo/routes/chat.py`의 `@router.post("/api/chat")`에서 시작한다. 운영 로그에서는 같은 `request_id`로 요청 수신, AI 호출, DB 저장 이벤트를 연결할 수 있다.
 
@@ -304,6 +304,7 @@ SQLite는 DB 파일 하나에 동시에 한 쓰기 작업만 허용한다. 가�
 | 공백만 있는 질문 | 422, FastAPI 검증 오류의 `detail` 배열 | [입력 검증 테스트](tests/test_chat.py#L35) |
 | AI 키 인증 실패 | 502와 `AI_AUTH_ERROR` 안내 | 자동 테스트에서 외부 API의 401을 재현하고 실패 기록이 저장되지 않는지 확인 |
 | 기타 AI HTTP 오류 | 502와 `AI_ERROR` 안내 | [오류 처리](promo/routes/chat.py) |
+| 외부 AI의 요청 한도 응답 | 429와 `AI_RATE_LIMIT` 안내 | 임시 DB에서 AI의 429를 모의 재현했다. 공개 환경에서 실제 서비스의 요청 한도 소진은 재현하지 않았다. |
 | AI 타임아웃 | 504, `{"detail":"응답이 지연되고 있습니다. 다시 시도해 주세요. (AI_TIMEOUT)"}` | 자동 테스트에서 HTTP 읽기 타임아웃을 모의 처리하고 이후 요청이 200으로 복구되는지 확인 |
 | DB 저장 실패 | 503, `{"detail":"대화를 저장하지 못했습니다. 다시 시도해 주세요. (DB_ERROR)"}` | [저장 예외 처리 코드](promo/routes/chat.py#L52)에서 확인. 공개 서비스의 DB를 고의로 중단하는 검증은 수행하지 않았다. |
 
@@ -321,6 +322,143 @@ db_save_success request_id=289e08db869cbd74 chat_id=2
 ```
 
 같은 `request_id`로 요청이 AI 응답과 DB 저장까지 이어졌는지 확인한다. 마지막 `chat_id=2`를 로그인 상태의 [기록 조회 증빙](docs/evidence/history.png)에서 `id=2`와 대조하면 저장된 생성 시각·질문·답변을 찾을 수 있다. 실패 요청은 `ai_call_failure`에서 원인 유형이나 외부 HTTP 상태를, 저장 실패는 `db_save_failure`에서 확인한다. 접근 로그와 운영 이벤트 로그에는 API 키나 질문·답변 내용을 출력하지 않는다.
+
+## 과제 방어 질문과 코드 점검
+
+첨부 과제 가이드 B7-1의 질문을 주제별로 묶었다. 공개 서비스 점검과 이번 코드 점검에서 추가한 **로컬 검증 결과**를 구분한다.
+
+### 1. 무엇을 만들었고, 요청은 어떻게 흐르는가? (가이드 §1–6)
+
+웹소설·웹툰 작가가 작품을 소개하면 채널별 홍보 초안과 작품 리포트를 만드는 서비스다. 이전 결과를 다시 활용하려고 질문과 답변을 계정에 연결해 저장한다. 운영 로그는 요청의 성공·실패를 추적하는 데 쓰고, README의 API 명세와 Git 이력은 다른 개발자가 같은 흐름을 검증하는 데 쓴다.
+
+```mermaid
+sequenceDiagram
+    actor U as 작가
+    participant W as 브라우저
+    participant A as FastAPI
+    participant D as SQLite
+    participant O as OpenAI
+    U->>W: 질문 입력 후 생성
+    W->>A: POST /api/chat · session 쿠키, channel, question
+    A->>D: 세션 해시와 만료 확인
+    alt 인증과 입력 검증 통과
+        opt 홍보 초안
+            A->>D: 같은 사용자의 최근 초안 최대 3쌍 조회
+            D-->>A: 이전 질문과 답변
+        end
+        A->>O: 서버의 API 키와 messages
+        alt AI 성공 후 DB 저장 성공
+            O-->>A: 답변
+            A->>D: user_id, created_at, channel, question, answer 저장
+            D-->>A: chat_id
+            A-->>W: 200 · id, created_at, channel, question, answer
+            W-->>U: 같은 화면에 결과 표시
+        else AI 오류 또는 DB 저장 실패
+            A-->>W: 429, 502, 503 또는 504 · 안내
+            W-->>U: 오류 안내와 입력 유지
+        end
+    else 인증 또는 입력 검증 실패
+        A-->>W: 401 또는 422
+    end
+```
+
+| 예상 질문 | 답변 |
+|---|---|
+| FastAPI는 무엇이고 프런트엔드는 누가 그리는가? | FastAPI는 라우팅, 검증, 의존성 실행과 응답 수명 주기를 관리하는 웹 프레임워크다. 이 서비스는 서버가 공통 HTML을 전달하고, 브라우저 JS가 API 결과로 화면을 갱신하는 CSR 방식이다. 단순한 정적 화면 구성과 부분 갱신이 장점이고, JS나 후속 요청이 실패하면 데이터 영역을 그릴 수 없다. SSR은 서버가 데이터가 포함된 HTML을 만들 수 있지만 이 구조에서는 세션 확인과 화면 렌더링을 서버 쪽에 함께 구현해야 한다. |
+| 명세 없이 바로 구현하면 무엇이 깨지는가? | 브라우저가 `message`를 보내고 서버가 `question`을 요구하면 본문 검증에서 422가 난다. 먼저 경로·메서드·필드·실패 응답을 합의하면 이 차이를 일찍 잡을 수 있다. |
+| 400과 422, 404와 405의 차이는? | 400은 요청 자체를 처리할 수 없다는 넓은 오류다. 우리 채팅 API의 필드 누락·빈 입력·길이 초과는 FastAPI/Pydantic의 422로 처리한다. 존재하지 않는 경로는 404, 존재하는 경로에 허용하지 않은 메서드를 쓰면 405다. 인증과 검증이 둘 다 실패하는 요청의 상태 코드 순서를 전제로 삼지 않는다. |
+| 어느 파일을 열면 되는가? | 입력 이벤트는 `static/app.js`, API 조율은 `promo/routes/chat.py`, 검증과 인증은 `schemas.py`와 `authentication.py`, 외부 호출은 `ai.py`, SQL은 `database.py`에 있다. 채팅 라우터에 조율·오류 변환이 들어 있고, 별도의 서비스 클래스나 저장소 인터페이스는 두지 않았다. 같은 Chat Completions 규격이라면 설정부터 확인하고, 요청·응답 형식이 다른 제공자라면 `ai.py`의 변환과 오류 매핑 테스트를 수정한다. |
+| Swagger에서 전부 확인 가능한가? | `/docs`에서 그룹·경로·요청 모델을 확인한다. 현재 생성된 명세에는 세션 쿠키 스키마와 일부 수동 오류 상태가 누락돼 있어, 실제 응답은 Network 또는 테스트로 검증한다. 시퀀스에 없는 Git은 개발·배포 이력을, 파일 로그는 서버의 내부 관측을 담당한다. |
+
+[코드 계층과 함수 추적표](#코드-계층과-파일-구조) · [Swagger UI](https://promo-chat-production.up.railway.app/docs)
+
+### 2. 누가 요청할 수 있고, 어떤 기록을 볼 수 있는가? (가이드 §7·12·18)
+
+| 예상 질문 | 답변 |
+|---|---|
+| 인증과 인가는 어떻게 다른가? | 인증은 `user_for()`가 쿠키 토큰의 해시와 만료 시각으로 사용자를 확인하는 단계다. 인가는 확인된 `user_id`로 SQL의 `WHERE user_id = ?` 범위를 제한하는 단계다. 비로그인은 401을 받고, 로그인한 B는 B의 목록만 200으로 받는다. 현재 대화 ID 하나를 조회하는 API가 없어, A의 ID로 조회하면 403이 나온다고 설명할 수 없다. 정의되지 않은 상세 경로라면 404다. |
+| 토큰을 바꾸거나 여러 기기에서 로그인하면? | 서버는 쿠키 원문에서 계산한 SHA-256 해시로 세션을 찾는다. 임의로 바뀐 토큰은 보통 저장된 해시와 일치하지 않아 401이다. 유효 토큰이 탈취되면 만료·삭제까지 재사용될 수 있어 배포에서는 HTTPS와 `Secure`를 사용하고, `HttpOnly`와 `SameSite=Strict`를 적용한다. 기기마다 별도 세션이 생기고 로그아웃은 현재 토큰의 세션만 삭제한다. |
+| 비밀번호는 어떻게 보관하는가? | 계정별 salt와 scrypt 해시를 저장한다. 비밀번호는 계산 비용을 높인 scrypt, 고엔트로피 랜덤 세션 토큰은 조회용 SHA-256을 사용한다. 서버 세션을 선택한 이유는 단일 앱에서 토큰을 즉시 만료시키고 계정별 접근을 공통 처리하기 쉽기 때문이다. |
+| 화면이 보내는 요청 수는? | 작업실 초기화의 API 요청은 `GET /api/me` 1건과, 성공 후 병렬로 조회하는 대화·작품 목록 2건이다. 로그인 버튼을 누를 때는 `POST /api/login`이 먼저 추가된다. 현재 세부 화면에서도 두 목록을 조회하므로 화면별 지연 로딩으로 줄일 여지가 있다. 정적 파일 HTTP 요청은 이 집계에서 제외했다. |
+
+[인증·인가 코드](promo/authentication.py) · [세션 SQL](promo/database.py) · [브라우저 초기화](static/app.js)
+
+### 3. AI·문맥·동시성은 어떻게 제어하는가? (가이드 §8–10·19–20·26)
+
+| 예상 질문 | 답변 |
+|---|---|
+| 왜 서버에서 AI를 호출하며, 타임아웃·재시도·폴백은? | 브라우저에 키를 전달하지 않기 위해 서버가 HTTPX로 호출한다. HTTPX 타임아웃의 기본 설정은 25초이며, 이는 연결·읽기 등의 단계별 설정이다. 모든 단계를 합한 요청 전체의 25초 마감은 구현하지 않았다. 자동 재시도, 자동 폴백은 없고 데모는 환경 설정으로 선택한다. 25초는 사용자가 같은 화면에서 기다리는 흐름에 둔 초기 설정값이며 부하 측정으로 최적화한 값은 아니다. |
+| 외부 AI가 429를 돌려주면? | 점검 전 코드에서는 502로 처리했다. 보완한 코드에서는 429 `AI_RATE_LIMIT`로 구분한다. 요청 속도 초과와 사용량 한도 소진은 별도로 분류하지 않으며, 이 429는 앱이 자체 사용자별 제한을 걸었다는 뜻이 아니다. 실제 한도 소진이면 재시도보다 제공자 계정 상태를 확인한다. |
+| 이전 대화를 얼마나 보내고, 왜 3쌍인가? | 일반 초안은 같은 계정의 최근 초안 질문·답변 최대 3쌍을 오래된 순서로 보낸다. 짧은 후속 수정에 문맥을 남기면서 토큰·지연을 제한하기 위한 초기값이다. 6쌍은 오래된 지시를 기억하는 데 도움이 될 수 있고 전송량·비용·관련 없는 문맥도 늘어난다. 작품 리포트는 이번 시놉시스만 사용한다. 실제 모드에서 AI 제공자에게 현재 입력 및 사용한 문맥이 전송된다는 점은 사용자에게 알려야 한다. |
+| `await`가 왜 중요하고, 다른 사용자의 로그인은 어떻게 처리되나? | 이벤트 루프는 I/O 대기 동안 다른 작업을 진행한다. 채팅의 `await httpx.AsyncClient.post()`는 AI를 기다리는 동안 루프에 제어권을 돌려준다. 동기 핸들러인 로그인과 인증 의존성은 스레드풀에서 실행된다. 점검에서 채팅 핸들러에 직접 있던 동기 SQLite 조회·저장을 찾아 이번 로컬 변경에서 `run_in_threadpool()`로 옮겼다. 스레드풀 포화와 SQLite 쓰기 경합은 여전히 가능하다. |
+| 가이드 마지막 퀴즈의 답은? | `async def` 안의 동기 `requests.post()`를 비동기 클라이언트 호출과 `await`로 바꾸는 것이 우선이다. 동기 핸들러로 옮기는 방법도 있지만 장시간 대기가 스레드풀을 차지한다. 증상이 AI 대기 구간에서 발생했다면 타임아웃 증가, 워커 증설, DB 교체만으로 원인이 사라지지 않는다. |
+| 답변 품질과 프롬프트 인젝션은 어떻게 다루나? | 채널별 출력 지침과 리포트의 네 항목을 정의했으며, 시놉시스는 자료로 해석하고 그 안의 지시를 따르지 않도록 안내했다. 모델 응답은 JS에서 `textContent`로 표시한다. 프롬프트는 위험 완화책이며 모델이 항상 지킨다는 보장은 없다. 실제 리포트 생성과 문맥 분리를 확인했지만 품질 향상률은 측정하지 않았다. 향후 고정 질문 세트로 형식 충족률·근거 없는 사실·문맥 반영을 비교하고, 작가 입장에서 관련성·표현·스포일러 노출을 평가한다. |
+| 사용자가 100배 증가하면? | 현재 처리량을 측정하지 않아 첫 병목을 단정할 수 없다. AI 한도와 지연, CPU·메모리·스레드풀, SQLite 쓰기 대기를 순서대로 계측한다. 먼저 요청량과 동시성을 제어하고, 인스턴스 증설이 필요하면 DB와 세션을 공유 저장소로 옮긴 후 앱을 확장하고 로그를 중앙에서 수집한다. 각각의 로컬 SQLite 파일로 서버를 두 대 띄우면 계정·세션·대화가 분리된다. |
+
+[AI 요청 구성](promo/ai.py) · [채팅과 오류 처리](promo/routes/chat.py) · [서버 부하 대응](#서버-부하-관측과-대응)
+
+### 4. 무엇을 저장하고, 장애를 어떻게 찾고 복구하는가? (가이드 §11·13–17·23–25)
+
+```mermaid
+erDiagram
+    USERS ||--o{ SESSIONS : owns
+    USERS ||--o{ CHATS : owns
+    USERS ||--o{ WORKS : owns
+    USERS {
+        int id PK
+        string username UK
+        string salt
+        string password_hash
+    }
+    SESSIONS {
+        string token_hash PK
+        int user_id FK
+        int expires_at
+    }
+    CHATS {
+        int id PK
+        int user_id FK
+        string created_at
+        string channel
+        string question
+        string answer
+    }
+    WORKS {
+        int id PK
+        int user_id FK
+        string title
+        string synopsis
+    }
+```
+
+| 예상 질문 | 답변 |
+|---|---|
+| 왜 질문과 답변을 한 행으로 저장하나? | 현재 UI는 질문·답변 한 쌍을 한 카드로 보여주고 최근 초안의 쌍을 문맥으로 재사용한다. 한 트랜잭션에서 두 값을 저장하면 위 요구에 충분하다. 대화방, 스트리밍 단계별 기록, 다수 역할이 필요하면 대화방·메시지 테이블 분리를 검토한다. `created_at`은 UTC ISO 8601로 저장하고 조회 API에 반환한다. 현재 카드에 시간은 표시하지 않는다. |
+| AI 성공 후 DB 저장 실패면? 시간 제한과 입력 검증은? | DB 저장 실패는 503 `DB_ERROR`이며 브라우저에 생성 답변 대신 오류 안내가 표시된다. 로그에는 같은 `request_id`의 AI 성공과 `db_save_failure`가 남는다. 채팅 401, 입력 422, 외부 AI 429·502·504, DB 503을 구분한다. 공백 제거, 허용 채널, 입력 길이, 업로드 크기를 서버에서도 검증한다. |
+| 오류 응답과 로그에서 무엇을 볼 수 있나? | 응답에는 한국어 안내와 FastAPI의 `detail`이 들어간다. 기계용 코드가 독립 필드인 공통 오류 스키마는 아직 없다. 이번 로컬 변경은 채팅의 처리된 응답에 `X-Request-ID`를 붙인다. AI 호출과 DB 이벤트의 ID는 같고, 라우터 진입 전 거절된 401·422는 채팅 처리 이벤트가 남지 않는다. 사용자 안내에는 키, SQL, 스택을 넣지 않는다. 운영 이벤트는 질문·답변 원문을 저장하지 않는다. |
+| 로그 수준과 서버 장애 시 확인 순서는? | INFO는 요청 수신·AI 성공·저장 성공·서버 시작, WARNING은 AI 호출 실패, ERROR는 DB 읽기·쓰기 및 수명 주기 실패를 구분한다. 먼저 서비스 URL, Railway 배포와 시작 로그를 본다. 다음으로 Network의 HTTP 코드·응답·요청 ID를 보고, 같은 요청의 마지막 운영 이벤트를 찾는다. DB가 의심되면 볼륨과 `PRAGMA quick_check`를 읽기 전용으로 확인한다. 컨테이너에 접속할 수 없다면 Railway 배포 로그를 먼저 본다. |
+| 대기, 네트워크 단절, 중복 제출 처리는? | 폼은 처리 중 안내를 보여주고 버튼을 잠근다. 오류 뒤 버튼은 다시 활성화되고 질문은 성공 응답을 받아야 비운다. 요청 중 화면은 유지되며 스트리밍은 사용하지 않는다. 서버가 저장한 뒤 응답만 유실될 수 있어, 다시 보내기 전에 기록을 조회한다. 서버 idempotency 키는 없어 여러 탭이나 네트워크 재시도의 중복 저장까지 보장하지 않는다. |
+| UI와 UX, 접근성, 캐시는? | 채널·작품 메뉴와 결과 카드는 UI이고, 대기 안내와 실패 시 입력 보존은 UX다. HTML 라벨과 버튼, 상태 영역을 사용하지만 키보드 전용 전체 시연과 화면낭독 검증은 별도 확인이 필요하다. 이전 배포 화면이 남아 있던 브라우저 탭은 새로고침으로 최신 HTML을 확인했다. 이번 로컬 변경은 `/api/` 응답에 `Cache-Control: no-store`를 부여한다. 정적 파일 해시, CDN 무효화 정책과 AI 답변 캐시는 아직 적용하지 않았다. |
+| 왜 Railway이고 Docker와 VM의 차이는? | Railway는 공개 HTTPS, GitHub 배포, 로그, 영속 볼륨을 한곳에서 구성할 수 있어 선택했다. Docker 컨테이너는 앱과 의존성을 이미지로 묶고 호스트 커널을 공유하며, VM은 별도 게스트 OS를 실행한다. 로컬은 loopback 주소와 로컬 DB, 배포는 `0.0.0.0` 및 플랫폼 포트와 `/app/data` 볼륨을 쓴다. 컨테이너 재배포 후 DB와 파일 로그를 검증했다. 비용·용량·크레딧은 평가 직전에 대시보드에서 확인한다. |
+
+[DB 구조와 확인 방법](#db-구조와-확인-방법) · [로그와 DB 영속성](#운영-로그와-db-영속성) · [오류 재현 범위](#오류-응답과-재현-범위)
+
+### 5. 개선 과정과 검증 기록 (가이드 §3–4·15·18·21–25)
+
+| 문제 또는 지적 | 개선과 확인 방법 |
+|---|---|
+| 로그인 후 입력칸만 비워짐 | 세션 확인과 목록 조회를 분리했고, 세션이 유효하면 작업실을 먼저 보여준다. 목록이 실패하면 안내를 남긴다. 최초 제보 시점에 실패한 정확한 요청은 Network 기록이 없어 확정할 수 없다. [수정 PR #11](https://github.com/Leesongha12/promo-chat/pull/11) · [장애 분석](https://github.com/Leesongha12/promo-chat/blob/codex/login-incident-report/docs/login-workspace-incident.md) |
+| API 분류가 `default`에 몰리고 화면별 URL이 없었음 | Swagger 태그를 추가하고 대화 기록을 채팅 라우터에 합쳤다. `/works`, `/chat`, `/history`를 브라우저에서 직접 열도록 구성했다. 인증을 받는 라우터에 공통 `CurrentUser` 의존성을 적용했다. [라우터 PR #12](https://github.com/Leesongha12/promo-chat/pull/12) · [Depends PR #13](https://github.com/Leesongha12/promo-chat/pull/13) |
+| 로컬에서 데모 문구만 보였음 | 참조 폴더와 현재 실행 폴더의 AI 설정 차이를 확인했다. 데모 안내와 AI 키 인증 실패 메시지를 표시하고, 올바른 설정으로 로컬 실제 리포트가 생성되는 것을 확인했다. |
+| 재배포 후 장애 분석에 파일 로그가 필요했음 | 영속 볼륨의 `logs/runtime.log`에 회전 로그를 추가했다. 기존 SQLite 경로를 유지하고 재배포 후 대화 기록과 로그 파일을 읽기 전용으로 확인했다. [파일 로그 PR #14](https://github.com/Leesongha12/promo-chat/pull/14) |
+| 운영과 코드 탐색 설명이 분산됐음 | SSH, DB·로그 영속성, SQLite 장단점과 부하 대응, 파일 계층과 함수 호출 위치를 README에 정리했다. [운영 문서 PR #15](https://github.com/Leesongha12/promo-chat/pull/15) · [함수 추적 PR #16](https://github.com/Leesongha12/promo-chat/pull/16) |
+| 이번 코드 점검에서 확인한 공백 | 채팅의 동기 SQLite 호출을 스레드풀로 옮겼다. `/health`, AI의 429 구분, 채팅 응답 요청 ID, API `no-store`를 추가했다. 변경 전 공개 사이트에서 `/`, `/docs`, 세 작업실 페이지는 200, 비로그인 기록 조회는 401, `/health`는 404였다. 보완한 응답과 동시 요청 동작을 로컬 테스트에서 검증했다. |
+
+**재현 순서.** 공개 사이트에서 로그인과 정상 생성 → 후속 수정 → 대화 기록의 `id`와 서버 로그의 `chat_id` 대조 → 로그아웃 후 401 → 두 번째 계정의 독립 목록을 보여준다. 장애 검증은 로컬에서 `python -m unittest discover -s tests -v`를 실행한다. 임시 SQLite에서 AI 키 인증 실패(502), 한도 초과(429), 타임아웃(504), DB 저장 실패(503)를 모의로 만들고, 기록 미저장과 다음 요청의 200 복구를 검사했다. 각 실패 응답의 `X-Request-ID`를 로그에서 대조한다. 새 `GET /health`는 앱 응답 여부를 확인하며, DB 연결과 AI API 상태는 별도 점검한다.
+
+**동시 요청 확인.** 별도 로컬 검증에서 AI 응답을 테스트 이벤트로 대기시킨 뒤, 채팅이 완료되기 전에 다른 클라이언트의 로그인과 `/health`가 각각 200을 반환하는 것을 확인했다. 이 실험은 AI 대기 중 다른 요청이 진행되는지 검증하며, 운영 서버가 감당할 최대 동시 요청 수는 측정하지 않았다.
+
+**역할과 형상관리.** Git 작성자 기준으로 한 사람이 기획·구현·검증·배포를 수행하고 Codex를 사용해 구현, 테스트, 문서 작업을 보조했다. 소규모 작업에서 기능 브랜치를 바로 `main` 대상으로 PR로 열고 테스트 후 병합했다. 인원이 늘면 기능별 작성자·리뷰어를 정하고 CI 필수 검사를 검토한다. 개인 프로젝트를 팀 협업으로 설명할 수는 없으므로 팀 구성·전원 참석 조건은 평가 담당자에게 확인한다. 평가 전에는 공개 URL, 최신 배포, AI 잔여 한도, 별도 시연 계정 두 개, DB 조회 권한과 로그 위치를 확인한다. AI가 만든 변경도 실제 실행, 실패 경로, 비밀정보 노출 여부, 재사용되지 않는 추상화를 검토한 뒤 병합한다. [Git 커밋 이력](https://github.com/Leesongha12/promo-chat/commits/main/) · [PR 목록](https://github.com/Leesongha12/promo-chat/pulls?q=is%3Apr+is%3Amerged)
 
 ## 검증 결과와 증빙
 

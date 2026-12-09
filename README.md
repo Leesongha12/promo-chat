@@ -35,28 +35,59 @@
 
 ## 1. 서비스 구현과 동작 검증
 
-### 시스템 구조
+### FastAPI 중심 서비스 아키텍처
 
 ```mermaid
 flowchart LR
-    U[평가자 브라우저<br/>HTML · CSS · JS]
-    H[Railway 공개 HTTPS 주소]
-    A[Linux 컨테이너<br/>Uvicorn · FastAPI]
-    O[OpenAI API<br/>Chat Completions]
-    D[(SQLite<br/>Railway 영구 볼륨)]
-    U -->|로그인 · 초안 요청| H --> A
-    A -->|JSON 응답| H --> U
-    A <-->|서버에서만 AI 호출| O
-    A <-->|세션 · 대화 읽기와 쓰기| D
+    subgraph CLIENT["브라우저"]
+        UI["작가 홍보 작업실<br/>HTML · CSS · JavaScript"]
+    end
+
+    subgraph RAILWAY["Railway · production"]
+        subgraph APP["웹 서비스 · Uvicorn + FastAPI"]
+            API["API 라우터<br/>인증 · 작품 · 채팅 · 문서 추출"]
+            DOC["문서 파서<br/>HWP · HWPX · DOCX"]
+        end
+        subgraph VOL["영속 볼륨 · /app/data"]
+            DB[("SQLite · promo.sqlite3<br/>사용자 · 세션 · 작품 · 대화")]
+            FILE["파일 로그<br/>logs/runtime.log"]
+        end
+        PLATFORM["Railway 배포 로그"]
+    end
+
+    subgraph EXTERNAL["외부 AI 서비스"]
+        AI["OpenAI API<br/>Chat Completions"]
+    end
+
+    UI -->|"HTTPS · 세션 쿠키, 질문 또는 파일"| API
+    API -->|"결과 JSON 또는 오류 응답"| UI
+    API -->|"파일 바이트"| DOC
+    DOC -->|"추출 본문"| API
+    API <-->|"계정별 조회 · 저장"| DB
+    API -.->|"서버 인증 · 프롬프트와 텍스트"| AI
+    AI -.->|"생성 결과"| API
+    API -->|"운영 이벤트"| FILE
+    API -->|"콘솔 출력"| PLATFORM
+
+    classDef client fill:#eaf2ff,stroke:#3564aa,color:#14294b
+    classDef application fill:#e7f6f4,stroke:#237666,color:#143b34
+    classDef storage fill:#fff3dc,stroke:#a96718,color:#4c300d
+    classDef external fill:#f2eaff,stroke:#7555a3,color:#38215c
+    class UI client
+    class API,DOC application
+    class DB,FILE,PLATFORM storage
+    class AI external
 ```
+
+실선은 서비스의 데이터 흐름과 로그 기록, 점선은 FastAPI와 OpenAI 사이의 생성 요청·응답을 나타낸다. 문서 추출은 입력칸에 본문을 채우는 단계이며, 생성 버튼을 누르면 확인한 텍스트를 OpenAI에 전달한다.
 
 | 구성 요소 | 이 서비스에서 하는 일 |
 |---|---|
 | 웹 화면 | 채널과 작품 소개를 입력받고 생성된 대본과 지난 대화를 보여준다. |
 | FastAPI 서버 | 로그인한 사람인지 확인하고, 기록을 읽고, AI에 초안을 요청할지 결정한다. FastAPI는 이 서버의 요청과 응답을 처리하는 Python 도구다. |
 | OpenAI API | 서버가 보낸 작품 소개와 이전 대화를 바탕으로 문안을 생성한다. API는 두 프로그램이 정해진 형식으로 요청과 답변을 주고받는 통로다. |
-| SQLite | 계정, 로그인 상태, 질문과 답변을 저장하는 파일 기반 데이터베이스다. 로그인한 사용자는 자신의 기록을 조회한다. |
-| Railway | 앱을 실행할 서버와 외부에서 열 수 있는 HTTPS 주소를 제공한다. SQLite 파일에 영구 저장 공간을 연결해 재배포 후에도 대화 기록을 유지하도록 구성했다. |
+| 영속 볼륨 | SQLite는 계정, 세션, 작품, 대화를 저장한다. 별도 로그 파일에는 요청·AI 호출·저장 결과를 기록한다. 두 파일은 같은 볼륨에서 관리한다. |
+| Railway 배포 로그 | 앱의 콘솔 출력을 수집한다. 서버가 멈춰 SSH 접속이 어려울 때 배포 상태와 오류를 확인한다. |
 
 **초안 만들기**를 누르면 웹 화면이 서버에 요청을 보낸다. 서버는 로그인 상태를 확인하고 그 사용자의 최근 기록을 읽은 뒤 OpenAI에 초안을 요청한다. 답변이 돌아오면 질문·답변·생성 시각을 SQLite에 저장하고, 웹 화면에 결과를 표시한다. API 키는 서버가 OpenAI에 요청할 때만 사용한다. [서버 진입점](app.py#L23) · [컨테이너 구성](Dockerfile)
 

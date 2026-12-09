@@ -46,19 +46,35 @@ flowchart LR
 | SQLite | 계정, 로그인 상태, 질문과 답변을 저장하는 파일 기반 데이터베이스다. 로그인한 사용자는 자신의 기록을 조회한다. |
 | Railway | 앱을 실행할 서버와 외부에서 열 수 있는 HTTPS 주소를 제공한다. SQLite 파일에 영구 저장 공간을 연결해 재배포 후에도 대화 기록을 유지하도록 구성했다. |
 
-**초안 만들기**를 누르면 웹 화면이 서버에 요청을 보낸다. 서버는 로그인 상태를 확인하고 그 사용자의 최근 기록을 읽은 뒤 OpenAI에 초안을 요청한다. 답변이 돌아오면 질문·답변·생성 시각을 SQLite에 저장하고, 웹 화면에 결과를 표시한다. API 키는 서버가 OpenAI에 요청할 때만 사용한다. [서버 진입점](app.py#L66) · [컨테이너 구성](Dockerfile)
+**초안 만들기**를 누르면 웹 화면이 서버에 요청을 보낸다. 서버는 로그인 상태를 확인하고 그 사용자의 최근 기록을 읽은 뒤 OpenAI에 초안을 요청한다. 답변이 돌아오면 질문·답변·생성 시각을 SQLite에 저장하고, 웹 화면에 결과를 표시한다. API 키는 서버가 OpenAI에 요청할 때만 사용한다. [서버 진입점](app.py#L23) · [컨테이너 구성](Dockerfile)
+
+### 코드 파일별 역할
+
+| 파일 | 역할 |
+|---|---|
+| [`app.py`](app.py) | 서버 진입점이다. 시작할 때 DB와 AI 연결을 준비하고, 화면과 API 라우터를 연결한다. |
+| [`promo/config.py`](promo/config.py) | 저장소 루트를 찾아 로컬 `.env`를 읽는다. 배포에서는 환경 변수로 설정을 받는다. |
+| [`promo/schemas.py`](promo/schemas.py) | 가입·로그인과 채팅 요청의 형식을 정의하고 빈 질문, 글자 수, 채널을 검사한다. |
+| [`promo/authentication.py`](promo/authentication.py) | 비밀번호와 세션 토큰을 해시하고, 보호된 API에서 재사용하는 로그인 검사를 제공한다. |
+| [`promo/routes/auth.py`](promo/routes/auth.py) | 가입, 로그인, 로그아웃, 현재 사용자 확인 요청을 받는다. |
+| [`promo/routes/chat.py`](promo/routes/chat.py) | 질문 한 건의 처리 순서를 연결하고, 실패 시 상태 코드와 운영 로그를 남긴다. |
+| [`promo/routes/history.py`](promo/routes/history.py) | 로그인한 사용자의 대화 기록을 화면과 조회 API에 전달한다. |
+| [`promo/ai.py`](promo/ai.py) | 채널 지침과 최근 대화로 모델 요청을 구성하고 OpenAI 응답에서 초안 텍스트를 읽는다. |
+| [`promo/database.py`](promo/database.py) | SQLite 초기화와 계정·세션·대화의 조회 및 저장 SQL을 담당한다. |
+| [`static/`](static/) | 입력 화면과 스타일을 제공하고, 브라우저에서 API를 호출해 답변을 표시한다. |
+| [`tests/test_chat.py`](tests/test_chat.py) · [`scripts/check_logs.sql`](scripts/check_logs.sql) | 기능과 오류 처리를 자동으로 확인하고, 사용자별 DB 기록을 직접 조회할 수 있게 한다. |
 
 ### 기능별 구현 과정과 설계 이유
 
 | 평가 항목 | 구현 과정과 주요 코드 | 이유 및 확인 방법 |
 |---|---|---|
-| 회원가입 | 입력을 검사하고 비밀번호를 계정별 salt와 scrypt로 해시한다. 중복 아이디는 409를 반환한다. [`Credentials`](app.py#L71) · [`register()`](app.py#L116) | 비밀번호 원문을 DB에 남기지 않는다. 평가 화면에서 새 테스트 계정을 가입하면 확인할 수 있다. |
-| 로그인과 접근 제어 | 로그인 성공 시 세션 쿠키를 발급하고 DB에는 토큰의 해시를 저장한다. `user_for()`가 유효 기간을 검사한다. [`login()`](app.py#L128) · [`user_for()`](app.py#L94) | 계정별 초안과 기록을 보호한다. 비로그인 상태의 채팅·기록 조회는 401을 반환하고, 로그아웃 시 세션을 삭제한다. |
+| 회원가입 | 입력을 검사하고 비밀번호를 계정별 salt와 scrypt로 해시한다. 중복 아이디는 409를 반환한다. [`Credentials`](promo/schemas.py#L6) · [`register()`](promo/routes/auth.py#L22) | 비밀번호 원문을 DB에 남기지 않는다. 평가 화면에서 새 테스트 계정을 가입하면 확인할 수 있다. |
+| 로그인과 접근 제어 | 로그인 성공 시 세션 쿠키를 발급하고 DB에는 토큰의 해시를 저장한다. `user_for()`가 유효 기간을 검사한다. [`login()`](promo/routes/auth.py#L33) · [`user_for()`](promo/authentication.py#L19) | 계정별 초안과 기록을 보호한다. 비로그인 상태의 채팅·기록 조회는 401을 반환하고, 로그아웃 시 세션을 삭제한다. |
 | 웹 UI와 응답 출력 | 채널과 질문을 입력받아 `POST /api/chat`을 호출하고 같은 화면의 대화 기록에 결과를 표시한다. [입력 화면](static/index.html) · [`showTurn()`](static/app.js#L22) · [제출 처리](static/app.js#L76) | 생성과 후속 수정을 한 화면에서 이어갈 수 있다. 평가 화면에서 쇼츠를 선택하고 질문을 보내 확인한다. |
-| 서버 AI 호출과 문맥 유지 | 최근 질문·답변 최대 3쌍과 이번 요청을 묶어 서버에서 OpenAI Chat Completions를 호출한다. [`generate()`](app.py#L167) | 작품 설명을 다시 쓰지 않고 수정할 수 있다. 첫 답변 후 “방금 대본의 첫 3초만 질문형으로 바꿔줘”를 요청한다. |
-| 대화 저장 및 사용자별 조회 | 성공한 질문과 응답을 사용자 ID, UTC 생성 시각, 채널과 함께 저장한다. `history()`는 인증된 사용자의 행만 조회한다. [저장 처리](app.py#L219) · [`history()`](app.py#L153) | 초안을 다시 열어 수정하고, 요청별 결과를 추적할 수 있다. 새로고침한 뒤 기록을 확인하고 다른 계정에서 원래 기록이 보이지 않는지 비교한다. |
-| 실패·지연 처리 | HTTP 타임아웃을 설정한다. 시간 초과는 504 `AI_TIMEOUT`, 기타 AI 호출 실패는 502 `AI_ERROR`, DB 저장 실패는 503 `DB_ERROR`로 안내한다. [HTTP 클라이언트](app.py#L61) · [오류 처리](app.py#L205) | 개별 요청의 실패가 서버 전체 종료로 이어지지 않게 한다. 모의 테스트에서 실패 뒤 다음 요청의 성공을 검사한다. |
-| 입력 검증 | `ChatInput`이 채널을 제한하고, 질문의 앞뒤 공백을 제거한 뒤 1~3,000자 범위인지 검사한다. [`ChatInput`](app.py#L76) | 빈 입력과 과도한 입력이 AI 호출로 이어지지 않는다. 공백만 보내면 422를 반환한다. |
+| 서버 AI 호출과 문맥 유지 | 최근 질문·답변 최대 3쌍과 이번 요청을 묶어 서버에서 OpenAI Chat Completions를 호출한다. [`generate()`](promo/ai.py#L26) | 작품 설명을 다시 쓰지 않고 수정할 수 있다. 첫 답변 후 “방금 대본의 첫 3초만 질문형으로 바꿔줘”를 요청한다. |
+| 대화 저장 및 사용자별 조회 | 성공한 질문과 응답을 사용자 ID, UTC 생성 시각, 채널과 함께 저장한다. `history()`는 인증된 사용자의 행만 조회한다. [저장 처리](promo/routes/chat.py#L52) · [`history()`](promo/database.py#L84) | 초안을 다시 열어 수정하고, 요청별 결과를 추적할 수 있다. 새로고침한 뒤 기록을 확인하고 다른 계정에서 원래 기록이 보이지 않는지 비교한다. |
+| 실패·지연 처리 | HTTP 타임아웃을 설정한다. 시간 초과는 504 `AI_TIMEOUT`, 기타 AI 호출 실패는 502 `AI_ERROR`, DB 저장 실패는 503 `DB_ERROR`로 안내한다. [HTTP 클라이언트](app.py#L17) · [오류 처리](promo/routes/chat.py#L20) | 개별 요청의 실패가 서버 전체 종료로 이어지지 않게 한다. 모의 테스트에서 실패 뒤 다음 요청의 성공을 검사한다. |
+| 입력 검증 | `ChatInput`이 채널을 제한하고, 질문의 앞뒤 공백을 제거한 뒤 1~3,000자 범위인지 검사한다. [`ChatInput`](promo/schemas.py#L12) | 빈 입력과 과도한 입력이 AI 호출로 이어지지 않는다. 공백만 보내면 422를 반환한다. |
 
 ### API 명세
 
@@ -81,7 +97,7 @@ flowchart LR
 | `sessions` | `token_hash`, `user_id`, `expires_at` | 세션 소유자와 만료 시각 관리 |
 | `chats` | `id`, `user_id`, `created_at`, `channel`, `question`, `answer` | 사용자별 생성 시각, 요청과 답변 추적 |
 
-`sessions.user_id`와 `chats.user_id`는 `users.id`를 참조한다. 대화 조회는 `chats(user_id, id)` 인덱스를 사용한다. [SQLite 초기화](app.py#L35)
+`sessions.user_id`와 `chats.user_id`는 `users.id`를 참조한다. 대화 조회는 `chats(user_id, id)` 인덱스를 사용한다. [SQLite 초기화](promo/database.py#L18)
 
 1. **공개 서비스 확인** — 로그인한 브라우저에서 [내 대화 기록 API](https://promo-chat-production.up.railway.app/api/me/chats)를 열고 `created_at`, `question`, `answer`를 확인한다. 현재 계정의 최근 50건만 반환한다.
 2. **로컬 DB 확인** — 기본 경로는 `data/promo.sqlite3`이다. [조회 SQL](scripts/check_logs.sql)의 `writer01`을 테스트 계정으로 바꾸고, SQLite CLI에서 `sqlite3 data/promo.sqlite3 ".read scripts/check_logs.sql"`을 실행한다.
@@ -91,11 +107,11 @@ flowchart LR
 
 | 평가 항목 | 구현 구조와 코드 | 설계 이유 |
 |---|---|---|
-| 프로젝트 역할 구분 | [`app.py`](app.py)는 FastAPI 진입점·스키마·인증·DB·AI 함수를 포함한다. [`static/`](static/)은 UI, [`tests/`](tests/)는 자동 검증, [`scripts/`](scripts/)는 조회 SQL을 담는다. | 현재 백엔드는 단일 모듈이며 내부 함수의 책임을 구분했다. 백엔드를 디렉터리 단위의 router/service/repository로 나누는 작업은 남아 있다. |
-| 라우트 구분 | 가입·로그인·로그아웃, 초안 생성, 계정·기록 조회를 목적별 경로와 핸들러로 구성했다. [인증 라우트](app.py#L116) · [기록 조회](app.py#L162) · [생성 라우트](app.py#L194) | 로그인과 생성, 조회를 서로 독립적으로 호출하고 검증할 수 있다. |
-| 요청·응답 형식 | 입력은 `Credentials`와 `ChatInput`으로 검사한다. 생성 응답과 기록 조회의 각 항목은 같은 대화 필드를 사용한다. [입력 스키마](app.py#L71) · [생성 응답](app.py#L231) | 클라이언트가 신규 답변과 불러온 기록을 같은 방식으로 표시한다. 응답은 별도의 Pydantic 모델 없이 일관된 JSON 필드로 관리한다. |
-| 인증 로직 재사용 | `user_for()`를 계정 확인, 채팅 생성, 기록 조회에서 공유한다. [인증 검사](app.py#L94) | 보호 경로마다 동일한 세션 검사를 적용한다. |
-| DB 접근 구분 | 연결과 초기화는 `connect()`, `lifespan()`, 사용자별 조회는 `history()`에 모았다. 가입·세션·대화 저장의 SQL은 각 핸들러에 있다. [연결](app.py#L35) · [조회](app.py#L153) · [저장](app.py#L219) | 연결 설정과 조회 조건을 재사용한다. 별도 저장소 계층이 없으므로 쓰기 로직은 핸들러에서 확인할 수 있다. |
+| 프로젝트 역할 구분 | 위 파일별 역할 표처럼 서버 시작, 라우팅, 스키마, 인증, AI 호출, SQLite 접근을 모듈로 구분했다. | 화면에서 요청을 받는 코드와 데이터 처리 코드의 위치를 빠르게 찾을 수 있다. |
+| 라우트 구분 | 가입·로그인·로그아웃, 초안 생성, 계정·기록 조회를 목적별 경로와 핸들러로 구성했다. [인증 라우트](promo/routes/auth.py#L22) · [기록 조회](promo/routes/history.py#L9) · [생성 라우트](promo/routes/chat.py#L41) | 로그인과 생성, 조회를 서로 독립적으로 호출하고 검증할 수 있다. |
+| 요청·응답 형식 | 입력은 `Credentials`와 `ChatInput`으로 검사한다. 생성 응답과 기록 조회의 각 항목은 같은 대화 필드를 사용한다. [입력 스키마](promo/schemas.py#L6) · [생성 응답](promo/routes/chat.py#L59) | 클라이언트가 신규 답변과 불러온 기록을 같은 방식으로 표시한다. 응답은 별도의 Pydantic 모델 없이 일관된 JSON 필드로 관리한다. |
+| 인증 로직 재사용 | `user_for()`를 계정 확인, 채팅 생성, 기록 조회에서 공유한다. [인증 검사](promo/authentication.py#L19) | 보호 경로마다 동일한 세션 검사를 적용한다. |
+| DB 접근 구분 | [`promo/database.py`](promo/database.py)에 SQLite 연결, 초기화와 계정·세션·대화의 조회 및 저장을 모았다. | 라우터는 SQL을 직접 실행하는 대신 DB 함수를 호출한다. 테이블과 쿼리를 한 위치에서 확인할 수 있다. |
 | 민감정보 관리 | 키는 서버 환경 변수로 읽는다. [`.env.example`](.env.example)에는 빈 키를 제공하고 [`.gitignore`](.gitignore)로 실제 `.env`와 DB 디렉터리를 제외한다. | 브라우저에는 생성 결과만 전달하고 키는 서버에 보관한다. 배포 시 Railway 변수로 주입한다. |
 | 브랜치와 PR | `main`을 기본 브랜치로 두고 설정, 구현, 배포 검증, 제출 문서 작업을 각 브랜치에서 진행했다. [설정 #1](https://github.com/Leesongha12/promo-chat/pull/1) · [구현 #2](https://github.com/Leesongha12/promo-chat/pull/2) · [배포 #3](https://github.com/Leesongha12/promo-chat/pull/3) · [문서 #4](https://github.com/Leesongha12/promo-chat/pull/4) | 변경 단위와 검증 결과를 PR에서 확인할 수 있다. 설정과 초기 기능 PR에 병합 커밋을 제외한 변경 커밋 10개가 기록되어 있다. |
 
@@ -103,12 +119,12 @@ flowchart LR
 
 | 평가 항목 | 구현 선택과 의미 | 근거 |
 |---|---|---|
-| REST 관점의 경로와 메서드 | 가입·로그인·로그아웃·생성에는 상태를 바꾸는 `POST`를 사용하고, 계정·기록 읽기에는 `GET`을 사용한다. | 위 API 명세 · [라우트 구현](app.py#L106) |
+| REST 관점의 경로와 메서드 | 가입·로그인·로그아웃·생성에는 상태를 바꾸는 `POST`를 사용하고, 계정·기록 읽기에는 `GET`을 사용한다. | 위 API 명세 · [라우트 구현](app.py#L26) |
 | 인증·인가가 필요한 이유 | 초안과 기록은 계정에 속한다. 생성 전에 세션을 검사하고, 기록 조회에는 인증된 사용자 ID를 사용한다. | [접근 제어 검증](tests/test_chat.py#L26) · [계정 격리 검증](tests/test_chat.py#L35) |
-| 서버 호출과 키 보호 | 브라우저는 FastAPI에 요청하고 FastAPI만 OpenAI에 키를 보낸다. | [웹 요청](static/app.js#L76) · [AI 호출](app.py#L167) |
-| 실패 정책 | 타임아웃과 HTTP 오류를 구분해 응답하고 실패한 초안은 저장하지 않는다. 운영 로그에는 오류 유형이나 외부 상태 코드가 남는다. | [오류 정책 검증](tests/test_chat.py#L48) · [오류 처리](app.py#L205) |
-| 대화 기록의 활용 | 이전 초안의 후속 수정과 사용자별 결과 확인에 기록을 사용한다. 개발 중에는 저장 시각과 대화 ID로 요청 결과를 대조했다. | [기록 조회 API](app.py#L162) · [조회 SQL](scripts/check_logs.sql) |
-| 운영 로그 | 같은 `request_id`에 `request_received`, `ai_call_start`, `ai_call_success` 또는 `ai_call_failure`, `db_save_success` 또는 `db_save_failure`를 연결한다. 질문·응답 본문과 키는 운영 로그에 기록하지 않는다. | [구조화된 추적 로그](app.py#L195) · [성공 로그 증빙](docs/evidence/server-log.png) |
+| 서버 호출과 키 보호 | 브라우저는 FastAPI에 요청하고 FastAPI만 OpenAI에 키를 보낸다. | [웹 요청](static/app.js#L76) · [AI 호출](promo/ai.py#L26) |
+| 실패 정책 | 타임아웃과 HTTP 오류를 구분해 응답하고 실패한 초안은 저장하지 않는다. 운영 로그에는 오류 유형이나 외부 상태 코드가 남는다. | [오류 정책 검증](tests/test_chat.py#L48) · [오류 처리](promo/routes/chat.py#L20) |
+| 대화 기록의 활용 | 이전 초안의 후속 수정과 사용자별 결과 확인에 기록을 사용한다. 개발 중에는 저장 시각과 대화 ID로 요청 결과를 대조했다. | [기록 조회 API](promo/routes/history.py#L9) · [조회 SQL](scripts/check_logs.sql) |
+| 운영 로그 | 같은 `request_id`에 `request_received`, `ai_call_start`, `ai_call_success` 또는 `ai_call_failure`, `db_save_success` 또는 `db_save_failure`를 연결한다. 질문·응답 본문과 키는 운영 로그에 기록하지 않는다. | [구조화된 추적 로그](promo/routes/chat.py#L42) · [성공 로그 증빙](docs/evidence/server-log.png) |
 | 역할과 Git 이력 | 1인 프로젝트로 주제와 요구사항을 정했고, API 키를 발급·설정했다. 실제 생성, 문맥 유지, 기록 조회, 로그아웃을 로컬에서 검증하고 캡처했다. Codex의 구현 정리, 테스트, 배포 설정, README와 PR 작업 지원을 활용했다. | [구현 PR #2](https://github.com/Leesongha12/promo-chat/pull/2) · [배포 검증 PR #3](https://github.com/Leesongha12/promo-chat/pull/3) · 아래 증빙 |
 
 ## 실행 및 배포
@@ -153,9 +169,9 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 ### 인증과 요청 처리 순서
 
-가입 시 비밀번호 원문 대신 scrypt 해시를 저장한다. 로그인 시 24시간 세션 쿠키를 발급하고, 서버에는 세션 토큰의 해시와 만료 시각을 저장한다. 배포에서는 `HttpOnly`, `SameSite=Strict`, `Secure`를 적용한다. 로그아웃은 서버의 세션을 삭제하고 브라우저 쿠키를 만료시킨다. [가입·로그인·로그아웃](app.py#L116)
+가입 시 비밀번호 원문 대신 scrypt 해시를 저장한다. 로그인 시 24시간 세션 쿠키를 발급하고, 서버에는 세션 토큰의 해시와 만료 시각을 저장한다. 배포에서는 `HttpOnly`, `SameSite=Strict`, `Secure`를 적용한다. 로그아웃은 서버의 세션을 삭제하고 브라우저 쿠키를 만료시킨다. [가입·로그인·로그아웃](promo/routes/auth.py#L22)
 
-채팅 요청은 **입력 검사 → 로그인 확인 → 해당 사용자 최근 대화 조회 → 모델 호출 → SQLite 저장 → 브라우저 응답** 순서로 처리한다. 성공 답변의 DB 트랜잭션이 끝나면 생성 시각과 대화 ID를 포함해 응답한다. 최근 문맥은 최신 3건을 골라 오래된 대화부터 모델에 전달한다. AI 호출에 실패하면 해당 요청의 초안은 대화 기록에 추가되지 않는다. [최근 대화 조회](app.py#L153) · [생성 핸들러](app.py#L194)
+채팅 요청은 **입력 검사 → 로그인 확인 → 해당 사용자 최근 대화 조회 → 모델 호출 → SQLite 저장 → 브라우저 응답** 순서로 처리한다. 성공 답변의 DB 트랜잭션이 끝나면 생성 시각과 대화 ID를 포함해 응답한다. 최근 문맥은 최신 3건을 골라 오래된 대화부터 모델에 전달한다. AI 호출에 실패하면 해당 요청의 초안은 대화 기록에 추가되지 않는다. [최근 대화 조회](promo/database.py#L84) · [생성 핸들러](promo/routes/chat.py#L41)
 
 ### 오류 응답과 재현 범위
 
@@ -165,7 +181,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | 공백만 있는 질문 | 422, FastAPI 검증 오류의 `detail` 배열 | [입력 검증 테스트](tests/test_chat.py#L35) |
 | AI HTTP 오류 | 502, `{"detail":"초안을 생성하지 못했습니다. 다시 시도해 주세요. (AI_ERROR)"}` | 자동 테스트에서 외부 API의 401을 모의 처리하고 실패 기록이 저장되지 않는지 확인 |
 | AI 타임아웃 | 504, `{"detail":"응답이 지연되고 있습니다. 다시 시도해 주세요. (AI_TIMEOUT)"}` | 자동 테스트에서 HTTP 읽기 타임아웃을 모의 처리하고 이후 요청이 200으로 복구되는지 확인 |
-| DB 저장 실패 | 503, `{"detail":"대화를 저장하지 못했습니다. 다시 시도해 주세요. (DB_ERROR)"}` | [저장 예외 처리 코드](app.py#L219)에서 확인. 공개 서비스의 DB를 고의로 중단하는 검증은 수행하지 않았다. |
+| DB 저장 실패 | 503, `{"detail":"대화를 저장하지 못했습니다. 다시 시도해 주세요. (DB_ERROR)"}` | [저장 예외 처리 코드](promo/routes/chat.py#L52)에서 확인. 공개 서비스의 DB를 고의로 중단하는 검증은 수행하지 않았다. |
 
 로컬 의존성을 설치한 뒤 `python -m unittest discover -s tests -v`를 실행한다. 실패·타임아웃 테스트는 별도 임시 DB와 모의 예외를 사용하므로 실제 API 키나 공개 서비스 중단이 필요 없다. [오류 테스트](tests/test_chat.py#L48)
 

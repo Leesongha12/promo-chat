@@ -63,6 +63,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(paths["/api/me/chats"]["get"]["tags"], ["채팅"])
         self.assertEqual(paths["/api/synopsis/extract"]["post"]["tags"], ["문서 추출"])
         self.assertNotIn("/history", paths)
+        self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
 
     def test_protected_routes(self):
         self.assertEqual(self.client.get("/").status_code, 200)
@@ -81,6 +82,8 @@ class ChatTests(unittest.TestCase):
         second = self.client.post("/api/chat", json={**self.question, "question": "Revise."})
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
+        self.assertNotEqual(first.headers["x-request-id"], second.headers["x-request-id"])
+        self.assertEqual(self.client.get("/api/me/chats").headers["cache-control"], "no-store")
         self.assertIn(self.question["question"], second.json()["answer"])
         self.assertEqual(self.client.get("/api/me/chats").json(), [first.json(), second.json()])
         self.login("writer2")
@@ -90,9 +93,11 @@ class ChatTests(unittest.TestCase):
         self.login("writer1")
         request = httpx.Request("POST", "https://example.test/v1/chat/completions")
         unauthorized = httpx.Response(401, request=request)
+        rate_limited = httpx.Response(429, request=request)
         failures = [
             (httpx.ReadTimeout("timeout", request=request), 504, "AI_TIMEOUT"),
             (httpx.HTTPStatusError("rejected", request=request, response=unauthorized), 502, "AI_AUTH_ERROR"),
+            (httpx.HTTPStatusError("limited", request=request, response=rate_limited), 429, "AI_RATE_LIMIT"),
         ]
         for error, status, code in failures:
             with self.subTest(code=code), patch.object(chat, "generate", AsyncMock(side_effect=error)):
@@ -101,7 +106,14 @@ class ChatTests(unittest.TestCase):
                 self.assertEqual(result.status_code, status)
                 self.assertIn(code, result.json()["detail"])
                 self.assertIn("ai_call_failure", captured.output[0])
+                self.assertIn(result.headers["x-request-id"], captured.output[0])
                 self.assertEqual(self.client.get("/api/me/chats").json(), [])
+        with patch.object(database, "save_chat", side_effect=database.sqlite3.OperationalError):
+            with self.assertLogs(chat.LOG, level="ERROR") as captured:
+                result = self.client.post("/api/chat", json=self.question)
+            self.assertEqual(result.status_code, 503)
+            self.assertIn(result.headers["x-request-id"], captured.output[0])
+            self.assertEqual(self.client.get("/api/me/chats").json(), [])
         self.assertEqual(self.client.post("/api/chat", json=self.question).status_code, 200)
 
 

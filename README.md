@@ -60,21 +60,48 @@ flowchart LR
 
 **초안 만들기**를 누르면 웹 화면이 서버에 요청을 보낸다. 서버는 로그인 상태를 확인하고 그 사용자의 최근 기록을 읽은 뒤 OpenAI에 초안을 요청한다. 답변이 돌아오면 질문·답변·생성 시각을 SQLite에 저장하고, 웹 화면에 결과를 표시한다. API 키는 서버가 OpenAI에 요청할 때만 사용한다. [서버 진입점](app.py#L23) · [컨테이너 구성](Dockerfile)
 
-### 코드 파일별 역할
+### 코드 계층과 파일 구조
 
-| 파일 | 역할 |
+```text
+app.py                         서버 시작, DB 초기화, HTTP 클라이언트 준비, 라우터 등록
+static/
+├── index.html                 작업실 메뉴, 로그인·작품·채팅 폼
+├── app.js                     페이지 표시, 폼 제출, API 호출, 결과 렌더링
+└── style.css                  화면 스타일
+promo/
+├── routes/
+│   ├── pages.py               홈·작품·채팅·기록 화면의 URL
+│   ├── auth.py                가입·로그인·로그아웃·계정 확인
+│   ├── chat.py                AI 생성 요청과 대화 기록 조회
+│   ├── works.py               작품 등록과 목록 조회
+│   └── synopsis.py            시놉시스 문서 업로드와 본문 추출 요청
+├── schemas.py                 Pydantic 입력 검증
+├── authentication.py          세션 확인, CurrentUser 의존성, 해시 계산
+├── ai.py                      프롬프트 구성과 OpenAI API 호출
+├── documents.py               HWP·HWPX·DOCX 파일에서 본문 추출
+├── database.py                SQLite 연결, 테이블 초기화, 조회·저장 SQL
+├── operational_logging.py      운영 이벤트의 회전 파일 로그 설정
+└── config.py                  프로젝트 루트와 환경 변수 로딩
+tests/test_chat.py             인증·생성·조회·오류 복구 통합 테스트
+scripts/check_logs.sql         저장된 사용자별 대화 확인 SQL
+```
+
+브라우저 이벤트는 `static/app.js`에서 API를 호출한다. `promo/routes/`가 HTTP 요청을 받아 처리 순서를 정하고, 입력 검증과 인증은 `schemas.py`와 `authentication.py`에 맡긴다. OpenAI 호출, 문서 파싱, SQLite 작업은 각각 `ai.py`, `documents.py`, `database.py`에서 처리한다. 서버 시작과 운영 로그 설정은 `app.py`와 `operational_logging.py`에서 추적할 수 있다.
+
+### 기능별 함수 추적표
+
+| 화면 또는 API | 호출 순서와 코드 위치 |
 |---|---|
-| [`app.py`](app.py) | 서버 진입점이다. 시작할 때 DB와 AI 연결을 준비하고, 화면과 API 라우터를 연결한다. |
-| [`promo/config.py`](promo/config.py) | 저장소 루트를 찾아 로컬 `.env`를 읽는다. 배포에서는 환경 변수로 설정을 받는다. |
-| [`promo/schemas.py`](promo/schemas.py) | 가입·로그인과 채팅 요청의 형식을 정의하고 빈 질문, 글자 수, 채널을 검사한다. |
-| [`promo/authentication.py`](promo/authentication.py) | 비밀번호와 세션 토큰을 해시하고, 보호된 API에서 재사용하는 로그인 검사를 제공한다. |
-| [`promo/routes/auth.py`](promo/routes/auth.py) | 가입, 로그인, 로그아웃, 현재 사용자 확인 요청을 받는다. |
-| [`promo/routes/chat.py`](promo/routes/chat.py) | 질문 한 건의 처리 순서를 연결하고, 실패 시 상태 코드와 운영 로그를 남긴다. |
-| [`promo/routes/pages.py`](promo/routes/pages.py) | 홈, 작품, 리포트·초안, 대화 기록 페이지의 주소를 제공한다. |
-| [`promo/ai.py`](promo/ai.py) | 채널 지침과 최근 대화로 모델 요청을 구성하고 OpenAI 응답에서 초안 텍스트를 읽는다. |
-| [`promo/database.py`](promo/database.py) | SQLite 초기화와 계정·세션·대화의 조회 및 저장 SQL을 담당한다. |
-| [`static/`](static/) | 입력 화면과 스타일을 제공하고, 브라우저에서 API를 호출해 답변을 표시한다. |
-| [`tests/test_chat.py`](tests/test_chat.py) · [`scripts/check_logs.sql`](scripts/check_logs.sql) | 기능과 오류 처리를 자동으로 확인하고, 사용자별 DB 기록을 직접 조회할 수 있게 한다. |
+| 서버 시작 | [`app.lifespan()`](app.py#L15) → [`operational_logging.persistent_logging()`](promo/operational_logging.py#L10) → [`database.initialize()`](promo/database.py#L18) → HTTP 클라이언트를 `app.state.ai`에 보관 |
+| 작업실 페이지 열기 | [`pages.workspace_page()`](promo/routes/pages.py#L13) → [`static/index.html`](static/index.html) → [`showPage()`](static/app.js#L19)로 URL에 맞는 영역 표시 → [`refresh()`](static/app.js#L169)로 로그인 상태와 목록 확인 |
+| 회원가입과 로그인 | [인증 폼 제출](static/app.js#L229) → [`auth.register()`](promo/routes/auth.py#L23) / [`auth.login()`](promo/routes/auth.py#L34) → [`password_hash()`](promo/authentication.py#L11) → [`database.create_user()`](promo/database.py#L63) 또는 [`database.create_session()`](promo/database.py#L80) |
+| 보호된 API의 공통 인증 | [`CurrentUser = Annotated[Row, Depends(user_for)]`](promo/authentication.py#L31) → [`user_for()`](promo/authentication.py#L21)가 쿠키 토큰을 해시 → [`database.find_session_user()`](promo/database.py#L90)가 세션 소유자와 만료 시각 확인 |
+| 작품 등록과 조회 | [작품 폼 제출](static/app.js#L242) → [`works.register_work()`](promo/routes/works.py#L16) → [`database.create_work()`](promo/database.py#L54). 조회는 [`works.works()`](promo/routes/works.py#L11) → [`database.list_works()`](promo/database.py#L45) → [`showWorks()`](static/app.js#L32) |
+| 문서에서 시놉시스 추출 | [`loadSynopsis()`](static/app.js#L83) → [`readSynopsis()`](static/app.js#L55). TXT·MD는 브라우저에서 처리하며, HWP·HWPX·DOCX는 [`synopsis.synopsis_text()`](promo/routes/synopsis.py#L13) → [`documents.extract_text()`](promo/documents.py#L135) → 입력칸에 본문 표시 |
+| 리포트·홍보 초안 생성 | [채팅 폼 제출](static/app.js#L294) → [`ChatInput`](promo/schemas.py#L12) 및 `CurrentUser` → [`chat.chat()`](promo/routes/chat.py#L43) → [`generate_with_logging()`](promo/routes/chat.py#L19) → [`ai.generate()`](promo/ai.py#L50)·[`build_messages()`](promo/ai.py#L30) → [`database.save_chat()`](promo/database.py#L119) → [`showTurn()`](static/app.js#L148) |
+| 대화 기록 다시 열기 | [`refresh()`](static/app.js#L169) → `GET /api/me/chats` → [`chat.chats()`](promo/routes/chat.py#L67) → [`database.history()`](promo/database.py#L107) → [`showTurn()`](static/app.js#L148) |
+
+브라우저 개발자도구에서 추적할 때는 **Network에 표시된 요청 경로 → `routes/`의 데코레이터 → 핸들러 → 호출 함수** 순서로 찾는다. 예를 들어 `POST /api/chat`은 `promo/routes/chat.py`의 `@router.post("/api/chat")`에서 시작한다. 운영 로그에서는 같은 `request_id`로 요청 수신, AI 호출, DB 저장 이벤트를 연결할 수 있다.
 
 ### 기능별 구현 과정과 설계 이유
 

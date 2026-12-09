@@ -6,7 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from ..authentication import user_for
 from ..documents import MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, DocumentError, extract_text
 
-router = APIRouter()
+router = APIRouter(tags=["문서 추출"])
 
 
 @router.post("/api/synopsis/extract", dependencies=[Depends(user_for)])

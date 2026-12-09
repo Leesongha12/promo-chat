@@ -2,6 +2,8 @@ const auth = document.querySelector("#auth");
 const workspace = document.querySelector("#workspace");
 const chat = document.querySelector("#chat");
 const history = document.querySelector("#history");
+const historyPanel = document.querySelector("#history-panel");
+const worksPanel = document.querySelector("#works-panel");
 const statusLine = document.querySelector("#status");
 const channels = {shorts: "쇼츠", instagram: "인스타그램", x: "X", report: "작품 리포트"};
 const synopsisFile = document.querySelector("#synopsis-file");
@@ -13,6 +15,19 @@ const workStatus = document.querySelector("#work-status");
 const workPicker = document.querySelector("#work-picker");
 let works = [];
 let loadingFile = false;
+
+function showPage() {
+  const path = window.location.pathname;
+  worksPanel.hidden = path !== "/" && path !== "/works";
+  chat.hidden = path !== "/" && path !== "/chat";
+  historyPanel.hidden = path !== "/" && path !== "/history";
+  if (path === "/works") worksPanel.open = true;
+
+  document.querySelectorAll(".workspace-nav a").forEach(link => {
+    if (link.pathname === path) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+}
 
 function showWorks(items) {
   works = items;
@@ -243,6 +258,10 @@ document.querySelector("#use-work").addEventListener("click", () => {
   if (!work) return;
   if (questionInput.value && questionInput.value !== work.synopsis &&
       !window.confirm("리포트 입력칸의 글을 등록한 작품의 시놉시스로 바꿀까요?")) return;
+  if (chat.hidden) {
+    window.history.pushState(null, "", "/chat");
+    showPage();
+  }
   synopsisFile.value = "";
   fileStatus.textContent = "";
   chat.elements.channel.value = "report";
@@ -300,5 +319,7 @@ document.querySelector("#logout").addEventListener("click", async () => {
   }
 });
 
+window.addEventListener("popstate", showPage);
+showPage();
 updateComposer();
 refresh();

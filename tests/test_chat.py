@@ -49,6 +49,21 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/login", json=account).status_code, 200)
         self.assertEqual(self.client.get("/api/me/works").json(), [saved])
 
+    def test_page_urls_and_swagger_tags(self):
+        for path in ("/", "/works", "/chat", "/history"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn('aria-label="작업실 메뉴"', response.text)
+
+        paths = self.client.get("/openapi.json").json()["paths"]
+        self.assertEqual(paths["/api/login"]["post"]["tags"], ["인증"])
+        self.assertEqual(paths["/api/me/works"]["get"]["tags"], ["작품"])
+        self.assertEqual(paths["/api/chat"]["post"]["tags"], ["채팅"])
+        self.assertEqual(paths["/api/me/chats"]["get"]["tags"], ["채팅"])
+        self.assertEqual(paths["/api/synopsis/extract"]["post"]["tags"], ["문서 추출"])
+        self.assertNotIn("/history", paths)
+
     def test_protected_routes(self):
         self.assertEqual(self.client.get("/").status_code, 200)
         self.assertEqual(self.client.post("/api/chat", json=self.question).status_code, 401)

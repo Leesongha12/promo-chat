@@ -9,7 +9,7 @@ from .. import database
 from ..authentication import password_hash, token_hash, user_for
 from ..schemas import Credentials
 
-router = APIRouter()
+router = APIRouter(tags=["인증"])
 SESSION_LIFETIME = 86400
 
 

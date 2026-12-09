@@ -4,7 +4,7 @@ from .. import database
 from ..authentication import user_for
 from ..schemas import WorkInput
 
-router = APIRouter()
+router = APIRouter(tags=["작품"])
 
 
 @router.get("/api/me/works")

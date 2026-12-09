@@ -169,13 +169,45 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 배포는 [Dockerfile](Dockerfile)을 사용하며 서버는 `0.0.0.0`과 플랫폼의 `PORT`에 바인딩한다. Railway에서 `DB_PATH=/app/data/promo.sqlite3`, `COOKIE_SECURE=true`, `AI_MODE=openai`를 설정하고 API 키를 서비스 변수에 넣었다. 공개 HTTPS에서 가입, 로그인, OpenAI 생성, 기록 조회, 로그아웃을 검증했다.
 
+### Railway CLI 연결과 SSH 접속
+
+Windows PowerShell에서 공식 Railway CLI를 설치하고 로그인했다. 기존 Railway 프로젝트 `distinguished-hope`의 `production` 환경에 있는 `promo-chat` 서비스를 이 저장소에 연결한 뒤, `railway.cmd status`로 서비스가 `Online`이고 `promo-chat-volume`이 `/app/data`에 마운트되어 있는지 확인했다. [Railway CLI 안내](https://docs.railway.com/cli) · [프로젝트 연결 문서](https://docs.railway.com/cli/link)
+
+```powershell
+npm.cmd install -g @railway/cli
+railway.cmd login
+railway.cmd link --project distinguished-hope --environment production --service promo-chat
+railway.cmd status
+```
+
+브라우저에서 CLI 로그인 요청을 승인한다. SSH 키를 처음 준비하는 경우 PowerShell에서 아래 첫 세 줄을 실행한다. 이 프로젝트의 운영 점검에서는 Windows에 만든 전용 공개키를 Railway 계정에 등록했고, 개인키는 로컬 `.ssh` 폴더에 보관했다. 새 키를 만들기 전에 같은 경로에 기존 키가 있는지 확인한다. 이미 등록한 키는 경로를 지정해 그대로 접속에 사용한다. [Railway SSH 안내](https://docs.railway.com/cli/ssh)
+
+```powershell
+$railwayKey = Join-Path $env:USERPROFILE '.ssh/id_ed25519_railway'
+ssh-keygen.exe -t ed25519 -f $railwayKey
+railway.cmd ssh keys add --key ($railwayKey + '.pub') --name 'promo-chat Windows'
+railway.cmd ssh -i $railwayKey
+```
+
+SSH 첫 연결에서 OpenSSH가 서버 호스트 키의 신뢰 여부를 물을 수 있다. 컨테이너에 접속하면 아래의 Linux 명령을 실행할 수 있고, `exit`로 PowerShell에 돌아온다. CLI 로그인과 서비스 연결만으로도 PowerShell에서 `railway.cmd logs`로 배포 로그를 볼 수 있다. [Railway 로그 CLI 안내](https://docs.railway.com/cli/logs)
+
 ### 운영 로그와 DB 영속성
 
-운영 이벤트는 콘솔과 SQLite 파일이 있는 디렉터리 아래의 `logs/runtime.log`에 기록한다. 로컬 기본값은 `data/logs/runtime.log`다. Railway에서는 같은 영속 볼륨의 `/app/data/promo.sqlite3`에 DB를 두고, 이 버전을 배포하면 `/app/data/logs/runtime.log`에 로그를 기록한다. 서버가 시작할 때 `logs` 폴더를 생성한다. 로그 시각은 UTC이며, 로그는 2 MiB 단위로 회전하며 이전 파일을 최대 3개 유지한다. [파일 로그 설정](promo/operational_logging.py)
+Railway의 영속 볼륨 `promo-chat-volume`을 `/app/data`에 마운트했다. 기존 SQLite 위치를 유지하고, 운영 로그 파일은 같은 볼륨의 `logs` 하위 폴더에 기록한다. DB가 잠기거나 저장에 실패해도 볼륨에 쓰기가 가능하면 운영 로그에 해당 실패를 남길 수 있다. 두 경로는 볼륨 용량과 마운트 상태를 공유하므로, 볼륨 장애가 나면 Railway에서 수집한 콘솔 로그를 먼저 확인한다. [볼륨 사용 안내](https://docs.railway.com/volumes) · [파일 로그 설정](promo/operational_logging.py)
 
-서버 수명 주기에는 `service_starting`, `service_ready`, 정상 종료의 `service_stopped`, 초기화 등 수명 주기 실패의 `service_lifespan_failure`를 기록한다. 강제 종료 시에는 종료 이벤트가 없을 수 있으므로, 마지막 요청의 이벤트와 다음 서버 시작 이벤트를 함께 본다. 컨테이너가 내려가 SSH가 연결되지 않으면 Railway 배포 로그에서 먼저 장애를 확인하고, 서비스가 다시 기동한 뒤 같은 볼륨의 파일을 확인한다.
+```text
+/app/data/
+├── promo.sqlite3          # 사용자, 작품, 대화 등 서비스 데이터
+└── logs/
+    ├── runtime.log        # 현재 운영 로그
+    └── runtime.log.1      # 회전된 로그 파일 예시
+```
 
-Railway 컨테이너에서 최근 파일 로그와 볼륨 마운트를 확인하는 명령이다.
+서버는 DB를 초기화하기 전에 로그 폴더를 만들고 콘솔과 파일 양쪽에 운영 이벤트를 기록한다. 로컬의 기본 로그 경로는 `data/logs/runtime.log`다. 로그 시각은 UTC이며, 2 MiB 단위로 회전해 이전 파일을 최대 3개 유지한다. DB 저장 성공·실패 이벤트는 `request_id`로 해당 요청의 AI 호출과 연결하고, 저장 성공 시 `chat_id`를 SQLite 대화 ID와 대조할 수 있다. [서버 시작 코드](app.py) · [채팅 이벤트 코드](promo/routes/chat.py)
+
+서버 수명 주기에는 `service_starting`, `service_ready`, 정상 종료의 `service_stopped`, 수명 주기 실패의 `service_lifespan_failure`를 기록한다. 강제 종료 시 종료 이벤트가 없을 수 있으므로 마지막 이벤트와 다음 시작 이벤트를 대조한다. 컨테이너가 내려가 SSH가 불가능하면 Railway의 배포 로그를 먼저 확인하고, 서비스가 다시 기동한 후 같은 볼륨의 파일을 확인한다.
+
+SSH로 접속한 Railway 컨테이너에서 볼륨 마운트와 최근 운영 로그를 확인하려면 아래 명령을 실행한다.
 
 ```sh
 df -P /app/data/promo.sqlite3
@@ -188,7 +220,33 @@ SQLite 파일은 읽기 전용으로 열어 무결성과 저장 건수를 확인
 python -c 'import sqlite3; db = sqlite3.connect("file:/app/data/promo.sqlite3?mode=ro", uri=True); print(db.execute("PRAGMA quick_check").fetchone()[0]); print("chats", db.execute("SELECT COUNT(*) FROM chats").fetchone()[0])'
 ```
 
-영속성 검증은 같은 볼륨을 사용한 두 서버 실행에서 기존 기록이 조회되고 로그가 이어지는지 확인한다. 운영 데이터 확인에는 회원 정보나 대화 본문 대신 무결성 결과, 건수와 생성 시각을 사용한다.
+#### 영속성 검증 결과
+
+| 범위 | 검증 방법 | 확인 결과 |
+|---|---|---|
+| 로컬 프로세스 강제 종료 | 임시 SQLite에 대화 1건을 저장하고 첫 프로세스를 강제 종료한 뒤, 같은 경로로 두 번째 프로세스를 실행했다. | 저장된 대화 1건을 다시 조회했다. 로그 파일에 첫 프로세스의 요청·AI·DB 이벤트와 두 번째 프로세스의 시작 이벤트가 남았다. |
+| Railway 재배포 | 2026-12-09 운영 로그 변경을 `main`에 병합해 배포한 후 CLI로 컨테이너에 다시 접속했다. | 기존 `/app/data/promo.sqlite3`에서 대화 4건이 유지됐고 `PRAGMA quick_check`가 `ok`를 반환했다. 새 로그 파일에는 `service_starting`과 `service_ready`가 기록됐고, 공개 작업실은 HTTP 200을 반환했다. |
+
+운영 DB 검증은 읽기 전용 연결에서 수행했으며, 결과는 무결성 상태와 저장 건수로 확인했다. [영속 로그 배포 PR #14](https://github.com/Leesongha12/promo-chat/pull/14) · [공개 작업실](https://promo-chat-production.up.railway.app/)
+
+### SQLite 선택과 운영상 한계
+
+이 서비스는 FastAPI 인스턴스 하나가 같은 환경의 SQLite 파일을 읽고 쓴다. 회원·세션·작품·대화 데이터를 SQL과 트랜잭션으로 관리할 수 있고, 별도의 DB 서버 운영 없이 영속 볼륨에 저장할 수 있어 초기 배포와 재현이 간단하다. 현재 채팅은 OpenAI 호출을 마친 뒤 결과를 짧은 DB 트랜잭션으로 저장한다. [SQLite 사용 사례](https://www.sqlite.org/whentouse.html) · [채팅 저장 코드](promo/routes/chat.py)
+
+SQLite는 DB 파일 하나에 동시에 한 쓰기 작업만 허용한다. 가입, 로그인 세션 갱신, 작품 등록, 채팅 저장이 몰리면 쓰기 대기와 잠금 오류가 생길 수 있다. 또한 DB와 파일 로그가 볼륨의 용량과 장애 범위를 공유한다. Railway의 볼륨 연결 서비스는 복제본을 사용할 수 없으므로, 여러 앱 인스턴스가 필요하거나 쓰기 잠금이 반복되면 PostgreSQL 같은 별도 DB 서비스로 이전을 검토한다. [SQLite 동시성 제약](https://www.sqlite.org/whentouse.html#high_concurrency) · [Railway 볼륨 제약](https://docs.railway.com/volumes/reference#caveats)
+
+### 서버 부하 관측과 대응
+
+먼저 Railway에서 CPU·메모리·디스크 지표를 보고, 같은 시간대의 요청량과 오류 로그를 대조한다. `request_id`로 요청 수신부터 AI 호출과 DB 저장까지 연결한다. `ai_call_success`의 `latency_ms`는 AI 호출 구간의 측정값이며 전체 HTTP 응답 시간과는 범위가 다르다. [Railway 리소스 지표](https://docs.railway.com/observability/metrics) · [운영 이벤트 코드](promo/routes/chat.py)
+
+| 관측 상황 | 현재 적용된 처리 | 운영 대응 방안 |
+|---|---|---|
+| AI 응답 지연, `AI_TIMEOUT` 증가 | HTTP 클라이언트 타임아웃 기본값은 25초이며, 시간 초과 시 504를 반환한다. 실패한 생성은 저장하지 않는다. | AI 호출 시간과 외부 응답 상태를 확인한다. 요청이 몰려 생기는 문제라면 계정별 요청 제한과 동시 생성 제한을 검토한다. |
+| DB 쓰기 경합, `db_read_error`·`db_save_failure` 증가 | SQLite 잠금 대기 기본값은 5초다. 채팅 처리 중 DB 읽기·저장 오류는 503으로 응답한다. 대화 조회는 사용자별 인덱스를 사용하고 화면에는 최근 50건을 반환한다. | 디스크 여유와 잠금 오류를 구분하고, 쿼리 실행 계획과 트랜잭션 길이를 확인한다. 짧은 트랜잭션과 인덱스로도 쓰기 경합이 반복되면 별도 DB를 검토한다. |
+| CPU·메모리 상승, 파일 처리 지연 | 업로드는 최대 25 MB로 제한하고, 문서 본문 추출은 스레드풀에서 처리한다. | 문서 업로드 시점과 CPU·메모리 변화를 대조한다. 문서 추출이 병목이면 동시 업로드 제한이나 별도 처리 작업을 검토한다. |
+| 볼륨 사용량 증가, 파일 로그 쓰기 장애 | 파일 로그는 2 MiB 기준으로 회전하고 이전 파일을 최대 3개 유지한다. 운영 이벤트는 콘솔에도 출력한다. | 볼륨 사용량과 증가 추세를 확인한다. DB는 백업하고, 보관 기준에 따라 오래된 운영 로그를 정리한다. 장기 보관이 필요하면 별도 로그 저장소를 검토한다. |
+
+요청 제한, 별도 처리 작업, PostgreSQL 이전은 운영 대응 방안이다. 적정 동시 요청 수나 처리량 목표는 임시 환경에서 부하 테스트를 수행한 뒤 정한다.
 
 ## 평가자 재현 절차
 
